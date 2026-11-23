@@ -1,0 +1,67 @@
+{{define "content"}}{{with .Data}}{{$l := .S.L}}
+<p class="sub"><a href="/">← Results</a></p>
+<h1>{{$l.Title}}</h1>
+<p class="sub">{{district $l.District}}{{if $l.Address}} · {{$l.Address}}{{end}} · <a href="{{safeURL $l.URL}}" target="_blank" rel="noopener noreferrer">open on {{$l.Source}} ↗</a></p>
+<div class="detail">
+  <div>
+    {{if $l.ImageURL}}<img class="hero" src="{{safeURL $l.ImageURL}}" alt="" referrerpolicy="no-referrer">{{end}}
+    <h2>Facts</h2>
+    <div class="card"><dl class="kv">
+      <dt>Price</dt><dd><b>{{eur $l.Price}}</b>{{if $l.PriceDrop}} <span class="tag drop">↓ {{eur $l.PriceDrop}} since first seen</span>{{end}}</dd>
+      <dt>€/m²</dt><dd>{{eur $l.PricePerM2}}</dd>
+      <dt>Living area</dt><dd>{{num $l.Area}} m²</dd>
+      <dt>Rooms</dt><dd>{{num $l.Rooms}}</dd>
+      <dt>Floor</dt><dd>{{floor $l.Floor}}</dd>
+      <dt>Elevator</dt><dd>{{with tri $l.Elevator}}{{.}}{{else}}not stated{{end}}</dd>
+      <dt>Outdoor</dt><dd>{{if $l.OutdoorTypes}}{{joinStr $l.OutdoorTypes ", "}}{{if $l.OutdoorArea}} ({{num $l.OutdoorArea}} m²){{end}}{{else}}{{with tri $l.Outdoor}}{{.}}{{else}}not stated{{end}}{{end}}</dd>
+      <dt>Building</dt><dd>{{with $l.BuildingType}}{{.}}{{else}}–{{end}}{{if $l.YearBuilt}}, built {{deref $l.YearBuilt}}{{end}}{{with $l.Condition}} · {{.}}{{end}}</dd>
+      <dt>Betriebskosten</dt><dd>{{if $l.OperatingCosts}}{{eur $l.OperatingCosts}}/month · {{perM2 $l.OperatingCosts $l.Area}}{{else}}not stated{{end}}</dd>
+      <dt>Heating</dt><dd>{{with $l.Heating}}{{.}}{{else}}–{{end}}{{with $l.EnergyClass}} · HWB class {{.}}{{end}}</dd>
+      <dt>Parking</dt><dd>{{with tri $l.Parking}}{{.}}{{else}}not stated{{end}}</dd>
+      <dt>Commission</dt><dd>{{if eq (tri $l.CommissionFree) "yes"}}provisionsfrei{{else if eq (tri $l.CommissionFree) "no"}}with commission{{else}}not stated{{end}}</dd>
+      <dt>Rented / Baurecht</dt><dd>{{with tri $l.Rented}}rented: {{.}}{{else}}rented: not stated{{end}} · {{with tri $l.Leasehold}}Baurecht: {{.}}{{else}}Baurecht: not stated{{end}}</dd>
+      <dt>Type</dt><dd>{{if $l.Project}}Unit in a new-build project{{else}}Single listing{{end}}</dd>
+      <dt>Seen</dt><dd>first {{date $l.FirstSeen}} · last {{ago $l.LastSeen}}{{if not $l.Active}} · <b>no longer listed</b>{{end}}</dd>
+      <dt>Details</dt><dd>{{if isZero $l.DetailFetched}}only search-page data so far (details are fetched for candidates on the next scrape){{else}}detail page fetched {{ago $l.DetailFetched}}{{end}}</dd>
+    </dl></div>
+    {{if $l.Description}}<h2>Description</h2><div class="card desc">{{$l.Description}}</div>{{end}}
+  </div>
+  <aside>
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:baseline">
+        <div><div class="big-score">{{pct0 .S.Result.Score}}</div><small class="help">score · profile {{$.Profile}}</small></div>
+        <div>{{if .S.Result.Pass}}<span class="tag drop">passes hard filters</span>{{else}}<span class="tag failtag">excluded</span>{{end}}</div>
+      </div>
+      {{range .S.Result.Failed}}<p class="errtext">✕ {{.}}</p>{{end}}
+      {{if .S.Result.Unverified}}<p class="help">Unverified (not stated): {{joinStr .S.Result.Unverified ", "}}</p>{{end}}
+      {{if .S.Result.Parts}}
+      <table class="parts" style="margin-top:10px">
+        {{range .S.Result.Parts}}<tr>
+          <td>{{.Name}}<br><small class="{{if .Unknown}}unk{{else}}help{{end}}">{{.Note}}</small></td>
+          <td class="bar"><span><i style="width:{{width01 .Score}}"></i></span></td>
+          <td class="w" title="weight">×{{num .Weight}}</td>
+        </tr>{{end}}
+      </table>
+      {{else}}<p class="help">This profile has no soft criteria.</p>{{end}}
+    </div>
+    <h2>Market comparison</h2>
+    <div class="card">
+      {{template "badge" .S.Cmp}}
+      {{if .S.Cmp.OK}}
+      <p class="help">{{eur .S.Cmp.PricePerM2}}/m² vs. median {{eur .S.Cmp.Median}}/m² in <b>{{.S.Cmp.Scope}}</b> (n = {{.S.Cmp.N}}, asking prices seen in the last {{.Window}} days). Cheaper than {{pct0 (sub100 .S.Cmp.Percentile)}} % of comparable listings.</p>
+      {{if .Hist}}<svg class="hist" viewBox="0 0 {{.Hist.W}} {{.Hist.H}}" role="img" aria-label="Distribution of €/m² in this segment">
+        {{range .Hist.Bars}}<rect x="{{.X}}" y="{{.Y}}" width="{{.W}}" height="{{.H}}" class="{{if .Me}}me{{end}}"><title>{{.Label}}</title></rect>{{end}}
+        <line x1="{{.Hist.MedianX}}" x2="{{.Hist.MedianX}}" y1="0" y2="110"></line>
+        <text x="0" y="{{.Hist.H}}">{{.Hist.MinLabel}}</text>
+        <text x="{{.Hist.W}}" y="{{.Hist.H}}" text-anchor="end">{{.Hist.MaxLabel}}</text>
+      </svg><p class="help">Red bar: this listing. Dashed line: {{.Hist.MedianLabel}}.</p>{{end}}
+      {{end}}
+      {{if .S.Cmp.RefMedian}}<p class="help">Reference price table: {{eur .S.Cmp.RefMedian}}/m² → {{pct .S.Cmp.RefDeviationPct}}. Transaction prices are usually below asking prices.</p>{{end}}
+    </div>
+    {{if gt (len .History) 1}}<h2>Price history</h2>
+    <div class="card"><dl class="kv">{{range .History}}<dt>{{day .At}}</dt><dd>{{eur .Price}}</dd>{{end}}</dl></div>{{end}}
+    {{if .S.Dups}}<h2>Also listed on</h2>
+    <div class="card"><dl class="kv">{{range .S.Dups}}<dt>{{.Source}}</dt><dd><a href="/listing/{{.ID}}">{{eur .Price}} · {{num .Area}} m²</a> · <a href="{{safeURL .URL}}" target="_blank" rel="noopener noreferrer">↗</a></dd>{{end}}</dl></div>{{end}}
+  </aside>
+</div>
+{{end}}{{end}}

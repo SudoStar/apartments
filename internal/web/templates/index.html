@@ -1,0 +1,71 @@
+{{define "content"}}{{with .Data}}
+<h1>Results</h1>
+<p class="sub">Profile <b>{{$.Profile}}</b> · {{.Profile.Hard.DistrictLabels}}{{if .Profile.Hard.PriceMax}} · max {{eur .Profile.Hard.PriceMax}}{{end}}{{if .Profile.Hard.AreaMin}} · from {{num .Profile.Hard.AreaMin}} m²{{end}}</p>
+<form class="bar" hx-get="/" hx-target="#results" hx-trigger="change" hx-push-url="true" hx-indicator="#results">
+  <label>Profile
+    <select name="p">{{range $.Profiles}}<option {{sel . $.Profile}}>{{.}}</option>{{end}}</select>
+  </label>
+  <label>Sort
+    <select name="sort">
+      <option value="score" {{sel .Query.Sort "score"}}>Best match</option>
+      <option value="market" {{sel .Query.Sort "market"}}>Cheapest vs. market</option>
+      <option value="ppm2" {{sel .Query.Sort "ppm2"}}>€/m² ascending</option>
+      <option value="price" {{sel .Query.Sort "price"}}>Price ascending</option>
+      <option value="area" {{sel .Query.Sort "area"}}>Largest first</option>
+      <option value="newest" {{sel .Query.Sort "newest"}}>Newest first</option>
+    </select>
+  </label>
+  <label>Portal
+    <select name="source"><option value="">All (duplicates merged)</option>{{range .Sources}}<option value="{{.Name}}" {{sel .Name $.Data.Query.Source}}>{{.Label}}</option>{{end}}</select>
+  </label>
+  <label class="check"><input type="checkbox" name="new" value="1" {{checked .Query.OnlyNew}}> only new</label>
+  <label class="check"><input type="checkbox" name="all" value="1" {{checked .Query.IncludeFail}}> include excluded</label>
+  <span class="spacer"></span>
+</form>
+<form method="post" action="/seen" style="margin:-6px 0 14px"><button class="ghost" type="submit">Mark all as seen</button> <span class="count">“new” = first seen after {{if isZero .LastVisit}}your first visit{{else}}{{date .LastVisit}}{{end}}</span></form>
+<div id="results">{{template "results" $}}</div>
+{{end}}{{end}}
+
+{{define "results"}}{{with .Data}}
+<p class="count">{{.Passing}} matching{{if .Query.IncludeFail}}, {{.Total}} shown incl. excluded{{end}} · {{.NewCount}} new{{if gt .Total (len .Results)}} · showing first {{len .Results}}{{end}}</p>
+<div class="results">
+{{range .Results}}
+  <article class="row{{if not .Result.Pass}} fail{{end}}">
+    <a class="thumbwrap" href="/listing/{{.L.ID}}">{{if .L.ImageURL}}<img class="thumb" src="{{safeURL .L.ImageURL}}" alt="" loading="lazy" referrerpolicy="no-referrer">{{else}}<span class="thumb"></span>{{end}}</a>
+    <div class="score" title="Soft-criteria score 0–100"><b>{{pct0 .Result.Score}}</b><small>score</small><div class="meter"><i style="width:{{width .Result.Score}}"></i></div></div>
+    <div class="info">
+      <a class="title" href="/listing/{{.L.ID}}">{{.L.Title}}</a>
+      <div class="facts">
+        <span><b>{{district .L.District}}</b></span>
+        <span><b>{{num .L.Area}}</b> m²</span>
+        <span><b>{{num .L.Rooms}}</b> Zi.</span>
+        {{if .L.Floor}}<span>{{floor .L.Floor}}</span>{{end}}
+        {{if .L.BuildingType}}<span>{{.L.BuildingType}}</span>{{end}}
+        {{if .L.Address}}<span>{{.L.Address}}</span>{{end}}
+      </div>
+      <div class="tags">
+        {{if .New}}<span class="tag new">NEW</span>{{end}}
+        {{if .L.PriceDrop}}<span class="tag drop">↓ {{eur .L.PriceDrop}}</span>{{end}}
+        {{range .L.OutdoorTypes}}<span class="tag">{{.}}</span>{{end}}
+        {{if eq (tri .L.Elevator) "yes"}}<span class="tag">Lift</span>{{else if eq (tri .L.Elevator) "no"}}<span class="tag warn">no lift</span>{{end}}
+        {{if eq (tri .L.CommissionFree) "yes"}}<span class="tag">provisionsfrei</span>{{end}}
+        {{if .L.Project}}<span class="tag">Neubauprojekt</span>{{end}}
+        {{if eq (tri .L.Rented) "yes"}}<span class="tag warn">vermietet</span>{{end}}
+        {{if eq (tri .L.Leasehold) "yes"}}<span class="tag warn">Baurecht</span>{{end}}
+        {{range .Result.Failed}}<span class="tag failtag">✕ {{.}}</span>{{end}}
+        {{if .Result.Unverified}}<span class="tag warn" title="These hard criteria could not be checked because the listing doesn't state them">? {{joinStr .Result.Unverified ", "}}</span>{{end}}
+        {{if .Dups}}<span class="tag" title="Same flat listed on another portal">also on {{range $i, $d := .Dups}}{{if $i}}, {{end}}{{$d.Source}}{{end}}</span>{{end}}
+        <span class="tag">{{.L.Source}}</span>
+      </div>
+    </div>
+    <div class="price">
+      <b>{{eur .L.Price}}</b>
+      <small>{{eur .L.PricePerM2}}/m²</small><br>
+      {{template "badge" .Cmp}}
+    </div>
+  </article>
+{{else}}
+  <div class="empty card">No listings match yet.<br>Run a scrape on the <a href="/admin">Scraper</a> page, or relax the profile's hard filters.</div>
+{{end}}
+</div>
+{{end}}{{end}}

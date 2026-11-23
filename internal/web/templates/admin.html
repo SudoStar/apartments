@@ -1,0 +1,30 @@
+{{define "content"}}{{with .Data}}
+<h1>Scraper</h1>
+<p class="sub">Sources: {{range $i, $s := .Sources}}{{if $i}}, {{end}}{{$s.Label}}{{end}} · interval {{.Config.Scrape.Interval}} · ≥ {{.Config.Scrape.MinDelay}} between requests per site · max {{.Config.Scrape.MaxPages}} pages per search.</p>
+<div class="card" style="margin-bottom:20px">
+  {{template "status" $}}
+</div>
+<h2>Recent runs</h2>
+<table class="data">
+  <thead><tr><th>Started</th><th>Source</th><th class="num">Pages</th><th class="num">Found</th><th class="num">New</th><th class="num">Details</th><th class="num">Took</th><th>Error</th></tr></thead>
+  <tbody>
+  {{range .Runs}}<tr>
+    <td>{{date .StartedAt}}</td><td>{{.Source}}</td><td class="num">{{.Pages}}</td><td class="num">{{.Found}}</td><td class="num">{{.New}}</td><td class="num">{{.Details}}</td>
+    <td class="num">{{if isZero .FinishedAt}}running{{else}}{{duration .StartedAt .FinishedAt}}{{end}}</td>
+    <td class="errtext">{{.Error}}</td>
+  </tr>{{else}}<tr><td colspan="8" class="help">No runs yet.</td></tr>{{end}}
+  </tbody>
+</table>
+{{end}}{{end}}
+
+{{define "status"}}{{with .Status}}
+<div {{if .Running}}hx-get="/admin/status" hx-trigger="every 2s" hx-swap="outerHTML" hx-target="#status"{{end}} id="status">
+  {{if .Running}}
+    <p><b>Scraping…</b> started {{ago .StartedAt}} · {{.Progress}}</p>
+  {{else}}
+    <p>{{if isZero .Finished}}No scrape since the server started.{{else}}Last run finished {{ago .Finished}}.{{end}}</p>
+    {{with .LastError}}<p class="errtext">{{.}}</p>{{end}}
+    <form method="post" action="/scrape" hx-post="/scrape" hx-target="#status" hx-swap="outerHTML"><button type="submit">Scrape now</button></form>
+  {{end}}
+</div>
+{{end}}{{end}}

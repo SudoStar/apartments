@@ -1,0 +1,55 @@
+{{define "content"}}{{with .Data}}
+<h1>Search profiles</h1>
+<p class="sub">Hard filters exclude listings; soft criteria rank the rest. Unknown values never exclude a listing (unless <code>strict_unknown</code>) and score a neutral 0.5.</p>
+<form class="bar" method="get" action="/profiles">
+  <label>Edit profile
+    <select name="name" onchange="this.form.submit()">{{range $.Profiles}}<option {{sel . $.Data.Name}}>{{.}}</option>{{end}}<option value="new" {{sel "new" $.Data.Name}}>+ new profile…</option></select>
+  </label>
+</form>
+{{if .Saved}}<div class="notice" style="background:var(--good-bg);color:var(--good)">Saved. <a href="/?p={{.Name}}">Show results for “{{.Name}}” →</a></div>{{end}}
+<div class="grid2">
+  <form method="post" action="/profiles" class="card">
+    <div class="bar" style="margin-bottom:10px">
+      <label>Name <input type="text" name="name" value="{{if ne .Name "new"}}{{.Name}}{{end}}" required pattern="[a-zA-Z0-9_\-]{1,40}"></label>
+      <span class="spacer"></span>
+      <button type="button" class="ghost" hx-post="/profiles/preview" hx-include="closest form" hx-target="#preview">Check</button>
+      <button type="submit">Save</button>
+    </div>
+    <textarea name="yaml" spellcheck="false" hx-post="/profiles/preview" hx-include="closest form" hx-target="#preview" hx-trigger="keyup changed delay:600ms">{{.YAML}}</textarea>
+    <div id="preview" style="margin-top:8px">{{template "preview" $}}</div>
+  </form>
+  <aside class="card help">
+    <b>Hard filters</b> (<code>hard:</code>)
+    <ul>
+      <li><code>districts: [1030, 1040]</code> — postcodes, empty = all</li>
+      <li><code>price_min / price_max</code>, <code>area_min / area_max</code>, <code>rooms_min / rooms_max</code></li>
+      <li><code>price_per_m2_max</code>, <code>floor_min: 1</code></li>
+      <li><code>building_types: [Altbau]</code></li>
+      <li><code>require_outdoor</code>, <code>require_elevator</code></li>
+      <li><code>exclude_rented</code>, <code>exclude_leasehold</code>, <code>exclude_projects</code></li>
+      <li><code>exclude_keywords: [Souterrain]</code></li>
+      <li><code>strict_unknown: true</code> — also drop listings with unknown values</li>
+    </ul>
+    <b>Soft ranges</b> (<code>soft:</code>) — score 1 inside <code>min</code>…<code>max</code>, falling to 0 over the tolerance:
+    <ul>
+      <li><code>price: { max: 400000, tolerance_pct: 10, weight: 3 }</code></li>
+      <li><code>area: { min: 65, tolerance: 10, weight: 2 }</code></li>
+      <li><code>rooms</code>, <code>floor</code>, <code>price_per_m2</code>, <code>year_built</code>, <code>operating_costs_per_m2</code></li>
+    </ul>
+    <b>Soft preferences</b>
+    <ul>
+      <li><code>outdoor: { weight: 2 }</code>, <code>parking</code>, <code>commission_free</code> (<code>avoid: true</code> inverts)</li>
+      <li><code>elevator: { weight: 2, not_needed_up_to_floor: 1 }</code></li>
+      <li><code>building_type: { prefer: Altbau, weight: 1 }</code></li>
+      <li><code>below_market: { weight: 3, best: -15, worst: 15 }</code> — % vs. local median</li>
+      <li><code>keywords: [{ words: [Fernwärme], weight: 1 }, { words: [Straßenlärm], avoid: true, weight: 1 }]</code></li>
+    </ul>
+    {{if and (ne .Name "new") (ne .Name "")}}
+    <form method="post" action="/profiles/delete" style="margin-top:14px"><input type="hidden" name="name" value="{{.Name}}"><button type="submit" class="ghost">Reset / delete stored version</button></form>
+    <p>Profiles defined in <code>config.yaml</code> return to their file version.</p>
+    {{end}}
+  </aside>
+</div>
+{{end}}{{end}}
+
+{{define "preview"}}{{with .Data}}{{if .Error}}<div class="errtext">{{.Error}}</div>{{else if ne .Name "new"}}<div class="oktext">✓ valid · {{.Matches}} active listings pass the hard filters</div>{{end}}{{end}}{{end}}

@@ -1,0 +1,8 @@
+/apartments
+/bin/
+*.db
+*.db-shm
+*.db-wal
+/cache/
+/config.yaml
+.env

@@ -1,0 +1,25 @@
+{{define "layout"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}} · Wohnungssuche Wien</title>
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/htmx.min.js" defer></script>
+</head>
+<body>
+<header class="top"><div class="wrap">
+  <a class="brand" href="/">Wohnungssuche Wien</a>
+  <nav class="main">
+    <a href="/" class="{{if eq .Nav "results"}}on{{end}}">Results</a>
+    <a href="/profiles" class="{{if eq .Nav "profiles"}}on{{end}}">Profiles</a>
+    <a href="/market" class="{{if eq .Nav "market"}}on{{end}}">Market</a>
+    <a href="/admin" class="{{if eq .Nav "admin"}}on{{end}}">Scraper</a>
+  </nav>
+  {{template "statuspill" .Status}}
+</div></header>
+<main><div class="wrap">
+{{template "content" .}}
+</div></main>
+</body>
+</html>{{end}}

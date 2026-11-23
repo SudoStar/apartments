@@ -1,0 +1,26 @@
+{{define "content"}}{{with .Data}}
+<h1>Market · median asking price per m²</h1>
+<p class="sub">From listings seen in the last {{.Window}} days (duplicates counted once). Vienna overall: <b>{{eur .CityMed}}/m²</b> (n = {{.CityN}}). Size buckets are shown when n ≥ {{.MinSample}}. Only districts you scrape have data.</p>
+{{if not .Districts}}<div class="empty card">No market data yet. Run a scrape first.</div>{{else}}
+<table class="data">
+  <thead><tr>
+    <th>District</th><th class="num">n</th><th class="num">Median</th><th class="num">25–75 %</th>
+    {{range .Buckets}}<th class="num">{{.}}</th>{{end}}
+    {{if .HasRef}}<th class="num">Reference</th>{{end}}
+    <th>Trend</th>
+  </tr></thead>
+  <tbody>
+  {{range .Districts}}<tr>
+    <td>{{district .District.Postcode}}</td>
+    <td class="num">{{.N}}</td>
+    <td class="num"><b>{{eur .Median}}</b></td>
+    <td class="num">{{eur .P25}} – {{eur .P75}}</td>
+    {{$b := .ByBucket}}{{range $.Data.Buckets}}<td class="num">{{with index $b .}}{{eur .}}{{else}}–{{end}}</td>{{end}}
+    {{if $.Data.HasRef}}<td class="num">{{eur .Ref}}</td>{{end}}
+    <td>{{if .HasTrend}}<svg class="spark" width="80" height="20"><polyline points="{{.Trend}}"/></svg> <small>{{pct .TrendPct}}</small>{{else}}<small class="help">builds up over time</small>{{end}}</td>
+  </tr>{{end}}
+  </tbody>
+</table>
+{{end}}
+<p class="help" style="margin-top:14px">Asking prices are usually above actual transaction prices. To compare against an official table, put <code>postcode,eur_per_m2</code> rows into <code>data/reference_prices.csv</code>, using figures you enter yourself from e.g. the WKO Immobilienpreisspiegel.</p>
+{{end}}{{end}}

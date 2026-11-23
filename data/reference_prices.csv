@@ -1,0 +1,7 @@
+# Optional external €/m² reference per district, shown next to the scraped
+# asking-price baseline. Fill in figures yourself from a source you trust,
+# e.g. the WKO Immobilienpreisspiegel (Eigentumswohnungen, Wien) or
+# Statistik Austria. Leave empty to disable.
+#
+# Format: postcode,eur_per_m2   (e.g. "1030,6800")
+postcode,eur_per_m2
