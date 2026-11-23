@@ -33,6 +33,11 @@ Commands (all accept `-config file` and `-v`):
 | `scrape [-source willhaben,derstandard] [-limit N] [-no-detail]` | one scrape run |
 | `list [-p profile] [-n 25] [-sort score\|market\|ppm2\|price\|area\|newest]` | ranked results in the terminal |
 | `market` | median €/m² per district |
+| `export [-p profile] [-n 10] [-sort …] [-o file.pdf]` | PDF report of the top listings (default `exports/top10-<profile>-<date>.pdf`) |
+| `reextract` | re-run text feature extraction on stored listings, offline (after improving the rules) |
+
+`scripts/export-top10.sh [profile] [extra flags]` is a shortcut for the PDF export. It only reads the local
+database and never scrapes.
 
 You can edit profiles in the UI (YAML with live validation and a match count). Edited profiles are stored in
 SQLite and override the ones in `config.yaml`.

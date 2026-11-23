@@ -7,6 +7,8 @@
 //	apartments [-config config.yaml] scrape [flags]        # one scrape run
 //	apartments [-config config.yaml] list [-p profile]     # print ranked results
 //	apartments [-config config.yaml] market                # print district medians
+//	apartments [-config config.yaml] export [-p profile] [-n 10] [-o file.pdf]
+//	apartments [-config config.yaml] reextract             # re-run text extraction offline
 package main
 
 import (
@@ -18,6 +20,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"text/tabwriter"
@@ -26,6 +29,7 @@ import (
 	"apartments/internal/app"
 	"apartments/internal/config"
 	"apartments/internal/domain"
+	"apartments/internal/export"
 	"apartments/internal/filter"
 	"apartments/internal/store"
 	"apartments/internal/web"
@@ -43,7 +47,7 @@ func run() error {
 	cfgPath := global.String("config", "config.yaml", "path to config file")
 	verbose := global.Bool("v", false, "verbose (debug) logging")
 	global.Usage = func() {
-		fmt.Fprintf(global.Output(), "usage: apartments [-config file] [-v] <serve|scrape|list|market> [flags]\n")
+		fmt.Fprintf(global.Output(), "usage: apartments [-config file] [-v] <serve|scrape|list|market|export|reextract> [flags]\n")
 		global.PrintDefaults()
 	}
 	global.Parse(os.Args[1:])
@@ -89,6 +93,14 @@ func run() error {
 		return list(ctx, a, args)
 	case "market":
 		return printMarket(a)
+	case "export":
+		return exportPDF(ctx, a, args)
+	case "reextract":
+		n, err := a.Reextract(ctx)
+		if err == nil {
+			fmt.Printf("re-extracted text features: %d listings updated\n", n)
+		}
+		return err
 	default:
 		global.Usage()
 		return fmt.Errorf("unknown command %q", cmd)
@@ -193,4 +205,46 @@ func printMarket(a *app.App) error {
 	med, n := ix.City()
 	fmt.Fprintf(tw, "Vienna\t%d\t%s\t\t\t\t\n", n, filter.FormatThousands(med))
 	return tw.Flush()
+}
+
+func exportPDF(ctx context.Context, a *app.App, args []string) error {
+	fs := flag.NewFlagSet("export", flag.ExitOnError)
+	prof := fs.String("p", "default", "profile")
+	n := fs.Int("n", 10, "number of listings")
+	sortBy := fs.String("sort", "score", "score|market|ppm2|price|area|newest")
+	out := fs.String("o", "", "output file (default exports/top<N>-<profile>-<date>.pdf)")
+	fs.Parse(args)
+
+	res, err := a.Results(ctx, app.Query{Profile: *prof, Sort: *sortBy})
+	if err != nil {
+		return err
+	}
+	matching := len(res)
+	if len(res) > *n {
+		res = res[:*n]
+	}
+	p, _, _ := a.Profile(*prof)
+	now := time.Now()
+	path := *out
+	if path == "" {
+		path = filepath.Join("exports", fmt.Sprintf("top%d-%s-%s.pdf", *n, *prof, now.Format("2006-01-02-1504")))
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	f, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	err = export.WritePDF(f, export.Report{Profile: *prof, Criteria: p, Results: res, Matching: matching,
+		Generated: now, MarketWindow: a.Config().Market.WindowDays})
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		os.Remove(path)
+		return err
+	}
+	fmt.Printf("wrote %s (%d of %d matching listings)\n", path, len(res), matching)
+	return nil
 }

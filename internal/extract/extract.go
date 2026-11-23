@@ -82,7 +82,7 @@ var (
 	reFloorNum    = regexp.MustCompile(`\b(\d{1,2})\.\s*(stock|stockwerk|og\b|obergeschoss|etage\b|liftstock)`)
 	reGroundFloor = regexp.MustCompile(`\berdgeschoss|\beg[- ]wohnung|hochparterre|im\s+eg\b|gartengeschoss`)
 	reYearBuilt   = regexp.MustCompile(`baujahr\s*:?\s*(?:ca\.?\s*)?(1[6-9]\d\d|20\d\d)`)
-	reOpCosts     = regexp.MustCompile(`betriebskosten[^\d\n]{0,40}?(\d[\d.,]*)`)
+	reOpCosts     = regexp.MustCompile(`betriebskosten`)
 	reAltbau      = regexp.MustCompile(`altbau|gruenderzeit|jahrhundertwende`)
 	reNeubau      = regexp.MustCompile(`neubauprojekt|neubauwohnung|erstbezug|neu\s+errichtet`)
 	outdoorTerms  = []struct {
@@ -159,11 +159,15 @@ func Enrich(l *domain.Listing) {
 			l.YearBuilt = &y
 		}
 	}
+	// Re-derive implausible values (Vienna Betriebskosten are ~1.5–6 €/m²);
+	// they stem from earlier parsing mistakes such as reading a year.
+	if l.OperatingCosts > 0 && l.Area > 0 && l.OperatingCosts/l.Area > maxPlausibleOpCostsPerM2 {
+		l.OperatingCosts = 0
+	}
 	if l.OperatingCosts == 0 {
-		if m := reOpCosts.FindStringSubmatch(t); m != nil {
-			if v, ok := ParseNumber(m[1]); ok && v >= 20 && v <= 3000 {
-				l.OperatingCosts = v
-			}
+		l.OperatingCosts = operatingCosts(t)
+		if l.Area > 0 && l.OperatingCosts/l.Area > maxPlausibleOpCostsPerM2 {
+			l.OperatingCosts = 0
 		}
 	}
 	if l.BuildingType == "" {
@@ -181,4 +185,30 @@ func Enrich(l *domain.Listing) {
 			l.BuildingType = domain.Neubau
 		}
 	}
+}
+
+const maxPlausibleOpCostsPerM2 = 15
+
+var reYearLike = regexp.MustCompile(`^(19|20)\d\d$`)
+
+// operatingCosts finds the monthly Betriebskosten amount in folded text: the
+// first plausible number within a short window after "Betriebskosten",
+// skipping years ("Betriebskosten für 2026 betragen EUR 287,40").
+func operatingCosts(t string) float64 {
+	for _, loc := range reOpCosts.FindAllStringIndex(t, -1) {
+		window := t[loc[1]:min(len(t), loc[1]+120)]
+		if i := strings.Index(window, "\n\n"); i >= 0 {
+			window = window[:i]
+		}
+		for _, m := range numRe.FindAllString(window, 4) {
+			m = strings.TrimRight(m, ".,")
+			if reYearLike.MatchString(m) {
+				continue
+			}
+			if v, ok := ParseNumber(m); ok && v >= 20 && v <= 3000 {
+				return v
+			}
+		}
+	}
+	return 0
 }

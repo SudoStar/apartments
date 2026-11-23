@@ -172,6 +172,18 @@ func (s *Store) Upsert(ctx context.Context, l *domain.Listing, now time.Time) (U
 	return res, tx.Commit()
 }
 
+// UpdateData rewrites a stored listing's data without touching its
+// first/last-seen timestamps or price history (used for offline re-processing).
+func (s *Store) UpdateData(ctx context.Context, l *domain.Listing) error {
+	b, err := json.Marshal(l)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `UPDATE listings SET title = ?, price = ?, area = ?, rooms = ?, district = ?, data = ? WHERE id = ?`,
+		l.Title, l.Price, l.Area, l.Rooms, l.District, string(b), l.ID)
+	return err
+}
+
 // MarkInactive deactivates listings of a source (optionally restricted to
 // districts) that were not seen since the given time.
 func (s *Store) MarkInactive(ctx context.Context, source string, districts []int, notSeenSince time.Time) (int64, error) {

@@ -45,6 +45,8 @@ func TestEnrich(t *testing.T) {
 		{"not rented", "unvermietet, sofort beziehbar", func(l *domain.Listing) bool { return l.Rented == domain.No }},
 		{"leasehold", "Baurechtswohnung bis 2090", func(l *domain.Listing) bool { return l.Leasehold == domain.Yes }},
 		{"op costs", "Betriebskosten: € 245,50 monatlich", func(l *domain.Listing) bool { return l.OperatingCosts == 245.5 }},
+		{"op costs skip year", "Die monatlichen Betriebskosten für 2026 betragen insgesamt EUR 287,40", func(l *domain.Listing) bool { return l.OperatingCosts == 287.4 }},
+		{"op costs implausible", "Betriebskosten werden 1x jährlich abgerechnet", func(l *domain.Listing) bool { return l.OperatingCosts == 0 }},
 		{"year", "Baujahr 1902, generalsaniert", func(l *domain.Listing) bool { return *l.YearBuilt == 1902 && l.BuildingType == domain.Altbau }},
 		{"district Neubau is not building type", "Wohnung in 1070 Wien-Neubau", func(l *domain.Listing) bool { return l.BuildingType == "" }},
 		{"balcony", "sonniger Balkon und Tiefgarage", func(l *domain.Listing) bool { return l.HasOutdoorType("Balkon") && l.Parking == domain.Yes }},
@@ -65,6 +67,15 @@ func TestEnrichKeepsStructuredData(t *testing.T) {
 	Enrich(l)
 	if l.Elevator != domain.Yes {
 		t.Error("structured value overwritten by text heuristic")
+	}
+}
+
+func TestEnrichRepairsImplausibleOperatingCosts(t *testing.T) {
+	l := &domain.Listing{Area: 90, OperatingCosts: 2026,
+		Description: "Die monatlichen Betriebskosten für 2026 betragen insgesamt EUR 287,40"}
+	Enrich(l)
+	if l.OperatingCosts != 287.4 {
+		t.Errorf("operating costs = %v, want 287.4", l.OperatingCosts)
 	}
 }
 

@@ -6,6 +6,7 @@ package app
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -19,6 +20,7 @@ import (
 
 	"apartments/internal/config"
 	"apartments/internal/domain"
+	"apartments/internal/extract"
 	"apartments/internal/filter"
 	"apartments/internal/httpx"
 	"apartments/internal/market"
@@ -409,4 +411,28 @@ func (a *App) LastVisit(ctx context.Context) time.Time {
 // MarkSeen resets the "new" markers.
 func (a *App) MarkSeen(ctx context.Context) error {
 	return a.store.SetKV(ctx, kvLastVisit, time.Now().UTC().Format(time.RFC3339))
+}
+
+// Reextract re-runs text feature extraction on all stored listings (no
+// network access) and rebuilds market baselines. Useful after improving the
+// extraction rules. It returns the number of listings that changed.
+func (a *App) Reextract(ctx context.Context) (int, error) {
+	ls, err := a.store.All(ctx, false)
+	if err != nil {
+		return 0, err
+	}
+	changed := 0
+	for _, l := range ls {
+		before, _ := json.Marshal(l)
+		extract.Enrich(l)
+		after, _ := json.Marshal(l)
+		if string(before) == string(after) {
+			continue
+		}
+		if err := a.store.UpdateData(ctx, l); err != nil {
+			return changed, err
+		}
+		changed++
+	}
+	return changed, a.RebuildMarket(ctx)
 }
