@@ -167,7 +167,7 @@ func (a *App) scrapeSource(ctx context.Context, src source.Source, opts ScrapeOp
 // whose details are missing, stale, or whose price changed.
 func (a *App) needsDetail(l *domain.Listing, res store.UpsertResult, profiles []*filter.Profile) bool {
 	fresh := !l.DetailFetched.IsZero() && l.DetailFetched.Unix() > 0 &&
-		time.Since(l.DetailFetched) < a.cfg.Scrape.DetailMaxAge
+		time.Since(l.DetailFetched) < a.cfg.Scrape.DetailMaxAge.D()
 	if fresh && !res.PriceChanged {
 		return false
 	}
@@ -224,7 +224,7 @@ func (a *App) dedup(ctx context.Context) error {
 // RunScheduler scrapes periodically until ctx is cancelled. trigger requests
 // an immediate run (e.g. from the web UI).
 func (a *App) RunScheduler(ctx context.Context, trigger <-chan struct{}) {
-	interval := a.cfg.Scrape.Interval
+	interval := a.cfg.Scrape.Interval.D()
 	if a.cfg.Scrape.RunOnStart {
 		a.runLogged(ctx)
 	}

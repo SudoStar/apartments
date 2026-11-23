@@ -57,9 +57,9 @@ type Status struct {
 func New(ctx context.Context, cfg *config.Config, st *store.Store, log *slog.Logger) (*App, error) {
 	hc := httpx.New(httpx.Options{
 		UserAgent: cfg.Scrape.UserAgent,
-		MinDelay:  cfg.Scrape.MinDelay,
+		MinDelay:  cfg.Scrape.MinDelay.D(),
 		CacheDir:  cfg.CacheDir,
-		CacheTTL:  cfg.Scrape.CacheTTL,
+		CacheTTL:  cfg.Scrape.CacheTTL.D(),
 	}, log)
 	a := &App{cfg: cfg, store: st, log: log, http: hc}
 	for _, name := range source.Names() {

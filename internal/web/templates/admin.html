@@ -1,6 +1,6 @@
 {{define "content"}}{{with .Data}}
 <h1>Scraper</h1>
-<p class="sub">Sources: {{range $i, $s := .Sources}}{{if $i}}, {{end}}{{$s.Label}}{{end}} · interval {{.Config.Scrape.Interval}} · ≥ {{.Config.Scrape.MinDelay}} between requests per site · max {{.Config.Scrape.MaxPages}} pages per search.</p>
+<p class="sub">Sources: {{range $i, $s := .Sources}}{{if $i}}, {{end}}{{$s.Label}}{{end}} · {{if .Config.Scrape.Interval}}every {{.Config.Scrape.Interval}}{{else}}automatic scraping off{{end}} · ≥ {{.Config.Scrape.MinDelay}} between requests per site · max {{.Config.Scrape.MaxPages}} pages per search.</p>
 <div class="card" style="margin-bottom:20px">
   {{template "status" $}}
 </div>

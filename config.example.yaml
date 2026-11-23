@@ -5,7 +5,7 @@ cache_dir: cache
 reference_prices: data/reference_prices.csv   # optional, see file for format
 
 scrape:
-  interval: 6h            # how often `serve` re-scrapes (0 = only manually)
+  interval: 6h            # how often `serve` re-scrapes (0 = off, only "Scrape now"/CLI)
   run_on_start: false     # scrape immediately when `serve` starts
   min_delay: 3s           # minimum pause between requests to the same site
   cache_ttl: 30m          # reuse fetched pages within this time

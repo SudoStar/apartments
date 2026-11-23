@@ -29,14 +29,14 @@ type Config struct {
 
 // Scrape configures fetching.
 type Scrape struct {
-	Interval        time.Duration           `yaml:"interval"`
+	Interval        Duration                `yaml:"interval"`
 	RunOnStart      bool                    `yaml:"run_on_start"`
 	UserAgent       string                  `yaml:"user_agent"`
-	MinDelay        time.Duration           `yaml:"min_delay"`
-	CacheTTL        time.Duration           `yaml:"cache_ttl"`
+	MinDelay        Duration                `yaml:"min_delay"`
+	CacheTTL        Duration                `yaml:"cache_ttl"`
 	MaxPages        int                     `yaml:"max_pages"`
 	DetailMaxPerRun int                     `yaml:"detail_max_per_run"`
-	DetailMaxAge    time.Duration           `yaml:"detail_max_age"`
+	DetailMaxAge    Duration                `yaml:"detail_max_age"`
 	Districts       []int                   `yaml:"districts"` // empty = union of all profiles' hard districts
 	Sources         map[string]SourceConfig `yaml:"sources"`
 }
@@ -70,14 +70,14 @@ func Default() *Config {
 		CacheDir:        "cache",
 		ReferencePrices: "data/reference_prices.csv",
 		Scrape: Scrape{
-			Interval:        6 * time.Hour,
+			Interval:        Duration(6 * time.Hour),
 			RunOnStart:      false,
 			UserAgent:       "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0",
-			MinDelay:        3 * time.Second,
-			CacheTTL:        30 * time.Minute,
+			MinDelay:        Duration(3 * time.Second),
+			CacheTTL:        Duration(30 * time.Minute),
 			MaxPages:        50,
 			DetailMaxPerRun: 150,
-			DetailMaxAge:    7 * 24 * time.Hour,
+			DetailMaxAge:    Duration(7 * 24 * time.Hour),
 			Sources: map[string]SourceConfig{
 				"willhaben":   {Enabled: true},
 				"derstandard": {Enabled: true},
@@ -109,10 +109,10 @@ func Load(path string) (*Config, error) {
 // Validate checks the configuration.
 func (c *Config) Validate() error {
 	var errs []error
-	if c.Scrape.MinDelay < time.Second {
+	if c.Scrape.MinDelay.D() < time.Second {
 		errs = append(errs, errors.New("scrape.min_delay must be at least 1s (be polite)"))
 	}
-	if c.Scrape.Interval > 0 && c.Scrape.Interval < 30*time.Minute {
+	if c.Scrape.Interval > 0 && c.Scrape.Interval.D() < 30*time.Minute {
 		errs = append(errs, errors.New("scrape.interval must be at least 30m"))
 	}
 	for name, p := range c.Profiles {
