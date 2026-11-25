@@ -20,6 +20,7 @@ import (
 
 	"apartments/internal/domain"
 	"apartments/internal/extract"
+	"apartments/internal/httpx"
 	"apartments/internal/source"
 )
 
@@ -53,7 +54,8 @@ func SearchURL(district, page int) string {
 }
 
 // Search queries each district separately (the site filters by one location
-// per URL) and pages until a page yields no new listings.
+// per URL) and pages until a page yields no new listings. Requesting a page
+// past the last one returns HTTP 404, which also ends the district.
 func (s *Source) Search(ctx context.Context, q source.Query, fn source.PageFunc) (source.Stats, error) {
 	var st source.Stats
 	maxPages := q.MaxPages
@@ -72,6 +74,10 @@ func (s *Source) Search(ctx context.Context, q source.Query, fn source.PageFunc)
 		for page := 1; page <= maxPages; page++ {
 			body, err := s.f.Get(ctx, SearchURL(d, page))
 			if err != nil {
+				if page > 1 && httpx.IsNotFound(err) {
+					districtDone = true
+					break
+				}
 				return st, err
 			}
 			ls, err := ParseSearch(body)

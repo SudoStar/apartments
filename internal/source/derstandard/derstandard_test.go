@@ -1,11 +1,15 @@
 package derstandard
 
 import (
+	"context"
+	"net/http"
 	"os"
 	"strings"
 	"testing"
 
 	"apartments/internal/domain"
+	"apartments/internal/httpx"
+	"apartments/internal/source"
 )
 
 func mustRead(t *testing.T, name string) []byte {
@@ -73,5 +77,42 @@ func TestSearchURL(t *testing.T) {
 	}
 	if got := SearchURL(0, 1); got != "https://immobilien.derstandard.at/suche/wien/kaufen-wohnung" {
 		t.Error(got)
+	}
+}
+
+// fakeFetcher serves fixed bodies by URL and returns HTTP 404 for any other URL.
+type fakeFetcher map[string][]byte
+
+func (f fakeFetcher) Get(_ context.Context, url string) ([]byte, error) {
+	if b, ok := f[url]; ok {
+		return b, nil
+	}
+	return nil, &httpx.StatusError{URL: url, Code: http.StatusNotFound}
+}
+
+func TestSearchStopsAtNotFoundPastLastPage(t *testing.T) {
+	f := fakeFetcher{SearchURL(2, 1): mustRead(t, "search.html")}
+	s := &Source{f: f}
+	var got int
+	st, err := s.Search(context.Background(), source.Query{Districts: []int{2}}, func(_ int, ls []domain.Listing) error {
+		got += len(ls)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("Search: %v", err)
+	}
+	if st.Pages != 1 || got == 0 || st.Found != got {
+		t.Errorf("Stats = %+v, listings = %d; want 1 page with listings", st, got)
+	}
+	if !st.Complete {
+		t.Error("Complete = false; want true after 404 past the last page")
+	}
+}
+
+func TestSearchFailsOnNotFoundFirstPage(t *testing.T) {
+	s := &Source{f: fakeFetcher{}}
+	_, err := s.Search(context.Background(), source.Query{Districts: []int{2}}, func(int, []domain.Listing) error { return nil })
+	if !httpx.IsNotFound(err) {
+		t.Errorf("err = %v; want HTTP 404", err)
 	}
 }
