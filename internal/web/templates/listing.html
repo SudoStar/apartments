@@ -16,7 +16,10 @@
       <dt>Outdoor</dt><dd>{{if $l.OutdoorTypes}}{{joinStr $l.OutdoorTypes ", "}}{{if $l.OutdoorArea}} ({{num $l.OutdoorArea}} m²){{end}}{{else}}{{with tri $l.Outdoor}}{{.}}{{else}}not stated{{end}}{{end}}</dd>
       <dt>Building</dt><dd>{{with $l.BuildingType}}{{.}}{{else}}–{{end}}{{if $l.YearBuilt}}, built {{deref $l.YearBuilt}}{{end}}{{with $l.Condition}} · {{.}}{{end}}</dd>
       <dt>Betriebskosten</dt><dd>{{if $l.OperatingCosts}}{{eur $l.OperatingCosts}}/month · {{perM2 $l.OperatingCosts $l.Area}}{{else}}not stated{{end}}</dd>
-      <dt>Heating</dt><dd>{{with $l.Heating}}{{.}}{{else}}–{{end}}{{with $l.EnergyClass}} · HWB class {{.}}{{end}}</dd>
+      <dt>Heating</dt><dd>{{with $l.Heating}}{{.}}{{else}}–{{end}}{{with $l.Fuel}} · fuel: {{.}}{{end}}{{with $l.EnergyClass}} · HWB class {{.}}{{end}}</dd>
+      <dt>Public transport</dt><dd>{{if .Transit}}{{range $i, $n := .Transit}}{{if $i}}<br>{{end}}<b>{{$n.Line}}</b> {{$n.Name}} · {{meters $n.Distance}}{{end}}
+        <br><small class="help">straight-line distance from {{if eq $l.GeoPrecision "street"}}the middle of the street (± {{meters $l.GeoUncertainty}}){{else if eq $l.GeoPrecision "address"}}the geocoded address{{else}}the portal's coordinates{{end}}; buses not counted</small>
+        {{else if $l.HasLocation}}no U-/S-Bahn or tram stop within 1 km{{else}}{{with transitBrief $l}}{{.}}{{else}}location unknown{{end}}{{end}}</dd>
       <dt>Parking</dt><dd>{{with tri $l.Parking}}{{.}}{{else}}not stated{{end}}</dd>
       <dt>Commission</dt><dd>{{if eq (tri $l.CommissionFree) "yes"}}provisionsfrei{{else if eq (tri $l.CommissionFree) "no"}}with commission{{else}}not stated{{end}}</dd>
       <dt>Rented / Baurecht</dt><dd>{{with tri $l.Rented}}rented: {{.}}{{else}}rented: not stated{{end}} · {{with tri $l.Leasehold}}Baurecht: {{.}}{{else}}Baurecht: not stated{{end}}</dd>

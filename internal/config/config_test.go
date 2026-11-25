@@ -47,3 +47,58 @@ func TestUnknownFieldRejected(t *testing.T) {
 		t.Error("typo in field name should be rejected")
 	}
 }
+
+func TestSaveKeepsComments(t *testing.T) {
+	src, err := os.ReadFile("../../config.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(p, src, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Scrape.Interval = Duration(12 * time.Hour)
+	cfg.Scrape.Districts = []int{1050}
+	cfg.Profiles["default"].Hard.PriceMax = 500000
+	cfg.Profiles["default"].Soft.Transit.Weight = 2
+	cfg.Profiles["default"].Soft.Keywords = cfg.Profiles["default"].Soft.Keywords[:1]
+	delete(cfg.Profiles, "family")
+	if err := Save(p, cfg); err != nil {
+		t.Fatal(err)
+	}
+	out, _ := os.ReadFile(p)
+	s := string(out)
+	for _, want := range []string{
+		"interval: 12h", "# how often `serve` re-scrapes", "price_max: 500000", "# Baurecht",
+		"districts: [1050]", "transit:", "# 400k ideal", "price: {max: 400000",
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("saved config lacks %q:\n%s", want, s)
+		}
+	}
+	if strings.Contains(s, "family") || strings.Contains(s, "label: quiet") {
+		t.Errorf("removed entries still present:\n%s", s)
+	}
+	if st, _ := os.Stat(p); st.Mode().Perm() != 0o600 {
+		t.Errorf("mode changed to %v", st.Mode())
+	}
+	again, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.Scrape.Interval.D() != 12*time.Hour || again.Profiles["default"].Soft.Transit.Weight != 2 {
+		t.Errorf("reload: %+v", again.Scrape)
+	}
+}
+
+func TestDurationString(t *testing.T) {
+	for d, want := range map[time.Duration]string{0: "0", 6 * time.Hour: "6h", 30 * time.Minute: "30m", 3 * time.Second: "3s", 90 * time.Minute: "1h30m", 168 * time.Hour: "168h"} {
+		if got := Duration(d).String(); got != want {
+			t.Errorf("%v → %q, want %q", d, got, want)
+		}
+	}
+}

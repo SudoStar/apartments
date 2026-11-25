@@ -10,13 +10,15 @@ scrape:
   min_delay: 3s           # minimum pause between requests to the same site
   cache_ttl: 30m          # reuse fetched pages within this time
   max_pages: 50           # result pages per search (willhaben: 90/page, all districts in one search;
-                          # derStandard: ~20/page, one search per district)
+                          # derStandard: ~20/page, ImmoScout24: 15/page, one search per district)
   detail_max_per_run: 150 # detail pages fetched per source and run (candidates only)
   detail_max_age: 168h    # re-fetch details after a week
+  geocode: true           # look up street addresses (data.wien.gv.at) for public-transport scoring
   districts: []           # districts to scrape; empty = union of all profiles' districts
   sources:
     willhaben:   { enabled: true }
     derstandard: { enabled: true }
+    immobilienscout24: { enabled: true }
 
 market:
   window_days: 90         # listings seen within this window form the baseline
@@ -32,6 +34,7 @@ profiles:
       rooms_min: 2
       exclude_leasehold: true   # Baurecht
       exclude_rented: true      # "unbefristet vermietet" etc.
+      # exclude_gas_heating: true  # Gastherme, Gas-Etagenheizung; unstated fuel → flagged, not dropped
       exclude_keywords: [Souterrain, Anlegerwohnung]
     soft:                       # weighted score 0–100
       price:      { max: 400000, tolerance_pct: 12, weight: 3 }   # 400k ideal, 0 points at 448k
@@ -43,6 +46,11 @@ profiles:
       operating_costs_per_m2: { max: 3.5, tolerance: 1.5, weight: 1 }
       below_market: { weight: 3, best: -15, worst: 15 }           # −15 % → full points
       building_type: { prefer: Altbau, weight: 1 }
+      # Public transport: U-Bahn, S-Bahn and trams (buses don't count). Full value
+      # within full_within metres, 0 at max_distance; the best line counts.
+      # Line values default to U6/U4/U3 = 1, other U = 0.8, S = 0.6, tram = 0.35.
+      transit:    { weight: 2, full_within: 300, max_distance: 1000 }
+      # transit: { weight: 2, lines: { U1: 0.9, S: 0.5, tram: 0, "49": 0.5 } }
       keywords:
         - { label: Fernwärme, words: [Fernwärme], weight: 1 }
         - { label: quiet, words: [ruhig, Hoflage, Innenhof], weight: 1 }

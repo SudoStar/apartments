@@ -116,3 +116,17 @@ func TestSearchFailsOnNotFoundFirstPage(t *testing.T) {
 		t.Errorf("err = %v; want HTTP 404", err)
 	}
 }
+
+func TestApplyPropertyFuel(t *testing.T) {
+	var l domain.Listing
+	applyProperty(&l, "Heizungsart", "Zentralheizung")
+	applyProperty(&l, "Befeuerungsart", "Gas")
+	if l.Heating != "Zentralheizung" || l.Fuel != "Gas" {
+		t.Errorf("Heating, Fuel = %q, %q; want Zentralheizung, Gas", l.Heating, l.Fuel)
+	}
+	var none domain.Listing
+	applyProperty(&none, "Befeuerungsart", "Keine Angabe")
+	if none.Fuel != "" {
+		t.Errorf("Fuel = %q for \"Keine Angabe\"; want empty", none.Fuel)
+	}
+}

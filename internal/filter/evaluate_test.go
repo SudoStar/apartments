@@ -2,6 +2,7 @@ package filter
 
 import (
 	"math"
+	"strings"
 	"testing"
 
 	"apartments/internal/domain"
@@ -138,5 +139,103 @@ func TestFormatThousands(t *testing.T) {
 	}
 	if got := FormatThousands(999); got != "999" {
 		t.Error(got)
+	}
+}
+
+func transitPart(t *testing.T, p *Profile, l *domain.Listing) Part {
+	t.Helper()
+	for _, pt := range p.Evaluate(l, nil).Parts {
+		if pt.Name == "public transport" {
+			return pt
+		}
+	}
+	t.Fatal("no public transport part")
+	return Part{}
+}
+
+func TestTransitScore(t *testing.T) {
+	p := &Profile{Soft: Soft{Transit: TransitPref{Weight: 2}}}
+	if err := p.Validate(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Next to U6 Gumpendorfer Straße: full points.
+	l := base()
+	l.Lat, l.Lon, l.GeoPrecision = 48.1908, 16.3378, "address"
+	if pt := transitPart(t, p, l); pt.Score != 1 || pt.Unknown || !strings.Contains(pt.Note, "U6") {
+		t.Errorf("at U6: %+v", pt)
+	}
+
+	// Nothing known: neutral.
+	if pt := transitPart(t, p, base()); !pt.Unknown || pt.Score != unknownScore {
+		t.Errorf("unknown: %+v", pt)
+	}
+
+	// Text only: U6 three minutes away (240 m ≤ 300 m) → full; tram only → tram value.
+	l = base()
+	l.Description = "Die U6 ist in 3 Gehminuten erreichbar."
+	if pt := transitPart(t, p, l); pt.Score != 1 {
+		t.Errorf("text U6: %+v", pt)
+	}
+	l.Description = "Straßenbahnlinie 49 vor der Haustür. Buslinie 48A mit Anbindung an die U3."
+	if pt := transitPart(t, p, l); math.Abs(pt.Score-DefaultTransitLines["tram"]) > 1e-9 {
+		t.Errorf("text tram: %+v", pt)
+	}
+
+	// Custom line values: trams don't matter at all.
+	p.Soft.Transit.Lines = map[string]float64{"tram": 0}
+	if pt := transitPart(t, p, l); pt.Score != 0 || pt.Unknown {
+		t.Errorf("tram disabled: %+v", pt)
+	}
+
+	// Far away from everything (Lainzer Tiergarten).
+	l = base()
+	l.Lat, l.Lon = 48.170, 16.215
+	if pt := transitPart(t, p, l); pt.Score != 0 || pt.Unknown {
+		t.Errorf("far: %+v", pt)
+	}
+
+	bad := &Profile{Soft: Soft{Transit: TransitPref{Weight: 1, Lines: map[string]float64{"13A": 1, "U6": 2}}}}
+	if err := bad.Validate(); err == nil || !strings.Contains(err.Error(), "13A") || !strings.Contains(err.Error(), "between 0 and 1") {
+		t.Errorf("validate: %v", err)
+	}
+}
+
+func TestTransitLineValue(t *testing.T) {
+	tp := TransitPref{Lines: map[string]float64{"U": 0.5, "49": 0.9}}
+	for _, c := range []struct {
+		line, mode string
+		want       float64
+	}{{"U6", "U", 1}, {"U1", "U", 0.5}, {"49", "tram", 0.9}, {"D", "tram", 0.35}, {"S45", "S", 0.6}, {"", "U", 0.5}} {
+		if got := tp.LineValue(c.line, c.mode); got != c.want {
+			t.Errorf("LineValue(%s,%s) = %v, want %v", c.line, c.mode, got, c.want)
+		}
+	}
+}
+
+func TestExcludeGasHeating(t *testing.T) {
+	p := &Profile{Hard: Hard{ExcludeGasHeating: true}}
+	tests := []struct {
+		name, heating, text string
+		pass, unverified    bool
+	}{
+		{"gas field", "Gasheizung", "", false, false},
+		{"gas in text", "Etagenheizung", "Beheizt wird mit einer Gastherme.", false, false},
+		{"district heating", "Fernwärme", "", true, false},
+		{"fuel not stated", "Etagenheizung", "", true, true},
+	}
+	for _, tt := range tests {
+		l := base()
+		l.Heating, l.Description = tt.heating, tt.text
+		r := p.Evaluate(l, nil)
+		if r.Pass != tt.pass || (len(r.Unverified) > 0) != tt.unverified {
+			t.Errorf("%s: pass=%v unverified=%v, want pass=%v unverified=%v", tt.name, r.Pass, r.Unverified, tt.pass, tt.unverified)
+		}
+	}
+	p.Hard.StrictUnknown = true
+	l := base()
+	l.Heating = "Etagenheizung"
+	if r := p.Evaluate(l, nil); r.Pass {
+		t.Error("strict_unknown: unstated fuel should fail")
 	}
 }

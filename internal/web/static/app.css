@@ -166,3 +166,62 @@ table.data tr:last-child td { border-bottom: 0; }
   header.top .wrap { gap: 12px; }
   .status-pill { display: none; }
 }
+
+/* run progress */
+.run-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+.run-head .count { padding: 0; }
+.eta { color: var(--ink); }
+.progress { height: 10px; border-radius: 5px; background: var(--neutral-bg); overflow: hidden; }
+.progress i { display: block; height: 100%; background: var(--accent); transition: width .8s ease; }
+table.steps { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+table.steps td { padding: 5px 0; border-bottom: 1px solid var(--line); }
+table.steps td.bar { width: 160px; padding: 0 12px; }
+table.steps .bar span { display: block; height: 6px; border-radius: 3px; background: var(--neutral-bg); overflow: hidden; }
+table.steps .bar i { display: block; height: 100%; background: var(--accent); }
+table.steps td.num { text-align: right; font-variant-numeric: tabular-nums; width: 110px; color: var(--muted); }
+table.steps td.state { width: 24px; text-align: right; }
+table.steps tr.st-pending, table.steps tr.st-skipped { color: var(--muted); }
+table.steps tr.st-running td:first-child { font-weight: 600; }
+table.steps tr.st-running .state { color: var(--warn); }
+table.steps tr.st-done .state { color: var(--good); }
+table.steps tr.st-failed .state, table.steps tr.st-failed td { color: var(--bad); }
+a.status-pill { text-decoration: none; }
+.facts .transit { color: var(--ink); }
+
+/* settings */
+.notice.ok { background: var(--good-bg); color: var(--good); }
+.notice.bad { background: var(--bad-bg); color: var(--bad); }
+.notice ul { margin: 4px 0 0; padding-left: 18px; }
+nav.toc { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; margin: -6px 0 14px; }
+nav.toc a { color: var(--muted); }
+form.settings section { margin-bottom: 16px; scroll-margin-top: 64px; }
+form.settings h2 { margin: 0 0 6px; }
+form.settings h2 small { font-weight: 400; color: var(--muted); }
+form.settings fieldset { border: 0; padding: 0; margin: 10px 0; }
+form.settings legend { font-size: 12px; color: var(--muted); margin-bottom: 4px; padding: 0; }
+form.settings label { display: flex; flex-direction: column; font-size: 12px; color: var(--muted); gap: 3px; }
+form.settings label small { font-size: 11px; }
+form.settings label.check { flex-direction: row; align-items: center; gap: 6px; font-size: 14px; color: var(--ink); }
+form.settings label.inline { flex-direction: row; align-items: center; gap: 6px; font-size: 13px; display: inline-flex; margin-right: 12px; }
+form.settings label.wide { margin-top: 10px; }
+form.settings label.wide input { width: 100%; }
+.fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px 14px; margin: 10px 0; }
+.fields label.grow { grid-column: span 2; }
+.fields input, .fields select { width: 100%; }
+.checks { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; margin: 10px 0; }
+.checks .lbl { font-size: 12px; color: var(--muted); }
+.districts { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 2px 12px; }
+.districts label.check { font-size: 13.5px; }
+table.form { border-collapse: collapse; width: 100%; font-size: 14px; }
+table.form th { text-align: left; font-weight: 500; padding: 4px 10px 4px 0; vertical-align: middle; }
+table.form thead th { font-size: 12px; color: var(--muted); font-weight: 600; }
+table.form td { padding: 3px 6px 3px 0; }
+table.form input[type=number] { width: 100%; min-width: 70px; }
+table.form input.w { max-width: 80px; }
+table.form input.grow { width: 100%; }
+table.form td input[type=text] { width: 100%; }
+.savebar {
+  position: sticky; bottom: 0; display: flex; align-items: center; gap: 10px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+  padding: 10px 14px; box-shadow: 0 -4px 14px rgb(0 0 0 / .06);
+}

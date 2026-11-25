@@ -332,20 +332,27 @@ func (s *Store) DeleteProfile(ctx context.Context, name string) error {
 	return err
 }
 
-// Profiles returns stored profile YAML sources by name.
-func (s *Store) Profiles(ctx context.Context) (map[string]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT name, yaml FROM profiles`)
+// StoredProfile is a profile's YAML source and when it was last saved.
+type StoredProfile struct {
+	YAML    string
+	Updated time.Time
+}
+
+// Profiles returns stored profiles by name.
+func (s *Store) Profiles(ctx context.Context) (map[string]StoredProfile, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT name, yaml, updated_at FROM profiles`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	out := map[string]string{}
+	out := map[string]StoredProfile{}
 	for rows.Next() {
 		var n, y string
-		if err := rows.Scan(&n, &y); err != nil {
+		var at int64
+		if err := rows.Scan(&n, &y, &at); err != nil {
 			return nil, err
 		}
-		out[n] = y
+		out[n] = StoredProfile{YAML: y, Updated: time.Unix(at, 0)}
 	}
 	return out, rows.Err()
 }
@@ -463,4 +470,44 @@ func (s *Store) Snapshots(ctx context.Context) ([]Snapshot, error) {
 		out = append(out, sn)
 	}
 	return out, rows.Err()
+}
+
+// --- geocode cache ---
+
+// GeoEntry is a cached address lookup.
+type GeoEntry struct {
+	Found       bool
+	Lat, Lon    float64
+	Precision   string
+	Uncertainty float64
+	FetchedAt   time.Time
+}
+
+// Geocode returns a cached lookup; ok is false if the key was never looked up.
+func (s *Store) Geocode(ctx context.Context, key string) (e GeoEntry, ok bool, err error) {
+	var found int
+	var at int64
+	err = s.db.QueryRowContext(ctx, `SELECT found, lat, lon, precision, uncertainty, fetched_at FROM geocode_cache WHERE key = ?`, key).
+		Scan(&found, &e.Lat, &e.Lon, &e.Precision, &e.Uncertainty, &at)
+	if errors.Is(err, sql.ErrNoRows) {
+		return e, false, nil
+	}
+	if err != nil {
+		return e, false, err
+	}
+	e.Found, e.FetchedAt = found == 1, time.Unix(at, 0)
+	return e, true, nil
+}
+
+// SaveGeocode caches a lookup result (including "not found").
+func (s *Store) SaveGeocode(ctx context.Context, key string, e GeoEntry) error {
+	found := 0
+	if e.Found {
+		found = 1
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO geocode_cache (key, found, lat, lon, precision, uncertainty, fetched_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (key) DO UPDATE SET found = excluded.found, lat = excluded.lat,
+		lon = excluded.lon, precision = excluded.precision, uncertainty = excluded.uncertainty, fetched_at = excluded.fetched_at`,
+		key, found, e.Lat, e.Lon, e.Precision, e.Uncertainty, e.FetchedAt.Unix())
+	return err
 }

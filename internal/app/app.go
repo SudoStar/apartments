@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
 	"slices"
 	"sort"
 	"sync"
@@ -30,51 +31,61 @@ import (
 
 // App is the application service.
 type App struct {
-	cfg     *config.Config
-	store   *store.Store
-	sources []source.Source
-	log     *slog.Logger
-	http    *httpx.Client
+	store *store.Store
+	log   *slog.Logger
+	http  *httpx.Client // portals: polite rate limit, disk cache
+	geo   *httpx.Client // address lookups (data.wien.gv.at)
+	life  context.Context
 
 	mu       sync.RWMutex
+	cfg      *config.Config // replaced as a whole on change, never mutated
+	boot     *config.Config // values in effect at startup (for restart-only settings)
+	cfgPath  string         // config file written on changes ("" = database only)
+	cfgMod   time.Time      // config file modification time when loaded
+	sources  []source.Source
 	profiles map[string]*filter.Profile
 	yamlSrc  map[string]string
 	index    *market.Index
 	ref      map[int]float64
 
-	scrapeMu sync.Mutex // held while a scrape runs
-	status   Status
+	scrapeMu   sync.Mutex // held while a scrape runs
+	status     Status
+	cancel     context.CancelFunc // cancels the running scrape
+	reschedule chan struct{}      // wakes the scheduler after config changes
 }
 
-// Status describes the scraper state.
-type Status struct {
-	Running   bool
-	StartedAt time.Time
-	Finished  time.Time
-	LastError string
-	Progress  string
+// Options are optional settings for New.
+type Options struct {
+	// ConfigPath is the YAML file that UI changes are written to. Empty means
+	// changes are stored in the database only.
+	ConfigPath string
 }
 
-// New creates the App and loads profiles and market data.
-func New(ctx context.Context, cfg *config.Config, st *store.Store, log *slog.Logger) (*App, error) {
+// New creates the App and loads profiles and market data. ctx bounds
+// background work the App starts (scrapes started from the UI).
+func New(ctx context.Context, cfg *config.Config, st *store.Store, log *slog.Logger, opts ...Options) (*App, error) {
 	hc := httpx.New(httpx.Options{
 		UserAgent: cfg.Scrape.UserAgent,
 		MinDelay:  cfg.Scrape.MinDelay.D(),
 		CacheDir:  cfg.CacheDir,
 		CacheTTL:  cfg.Scrape.CacheTTL.D(),
 	}, log)
-	a := &App{cfg: cfg, store: st, log: log, http: hc}
-	for _, name := range source.Names() {
-		sc, ok := cfg.Scrape.Sources[name]
-		if ok && !sc.Enabled {
-			continue
+	geo := httpx.New(httpx.Options{UserAgent: "apartments (personal apartment search)", MinDelay: 250 * time.Millisecond}, log)
+	a := &App{cfg: cfg, boot: cfg, store: st, log: log, http: hc, geo: geo, life: ctx,
+		reschedule: make(chan struct{}, 1)}
+	for _, o := range opts {
+		if o.ConfigPath != "" {
+			a.cfgPath = o.ConfigPath
+			if fi, err := os.Stat(o.ConfigPath); err == nil {
+				a.cfgMod = fi.ModTime()
+			}
 		}
-		s, err := source.New(name, hc)
-		if err != nil {
-			return nil, err
-		}
-		a.sources = append(a.sources, s)
 	}
+	srcs, err := buildSources(cfg, hc)
+	if err != nil {
+		return nil, err
+	}
+	a.sources = srcs
 	ref, err := market.LoadReference(cfg.ReferencePrices)
 	if err != nil {
 		return nil, fmt.Errorf("reference prices: %w", err)
@@ -89,21 +100,55 @@ func New(ctx context.Context, cfg *config.Config, st *store.Store, log *slog.Log
 	return a, nil
 }
 
-// Config returns the configuration.
-func (a *App) Config() *config.Config { return a.cfg }
+func buildSources(cfg *config.Config, f source.Fetcher) ([]source.Source, error) {
+	var out []source.Source
+	for _, name := range source.Names() {
+		if sc, ok := cfg.Scrape.Sources[name]; ok && !sc.Enabled {
+			continue
+		}
+		s, err := source.New(name, f)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, nil
+}
+
+// Config returns the current configuration. Treat it as read-only; use
+// UpdateConfig to change it.
+func (a *App) Config() *config.Config {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.cfg
+}
+
+// ConfigPath returns the config file UI changes are written to ("" = none).
+func (a *App) ConfigPath() string { return a.cfgPath }
 
 // Store returns the underlying store.
 func (a *App) Store() *store.Store { return a.store }
 
 // Sources returns the enabled sources.
-func (a *App) Sources() []source.Source { return a.sources }
+func (a *App) Sources() []source.Source {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return slices.Clone(a.sources)
+}
+
+// AllSourceNames lists every available source, enabled or not.
+func (a *App) AllSourceNames() []string { return source.Names() }
 
 // --- profiles ---
 
+// loadProfiles merges the profiles of the config file with those stored in
+// the database. For a profile in both, the more recently saved copy wins, so
+// hand edits of the file aren't shadowed by an older UI save.
 func (a *App) loadProfiles(ctx context.Context) error {
+	cfg := a.Config()
 	profiles := map[string]*filter.Profile{}
 	src := map[string]string{}
-	for name, p := range a.cfg.Profiles {
+	for name, p := range cfg.Profiles {
 		profiles[name] = p
 		b, _ := yaml.Marshal(p)
 		src[name] = string(b)
@@ -112,14 +157,17 @@ func (a *App) loadProfiles(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	for name, y := range stored {
-		p, err := ParseProfile(name, y)
+	for name, sp := range stored {
+		if _, inFile := cfg.Profiles[name]; inFile && !a.cfgMod.IsZero() && sp.Updated.Before(a.cfgMod.Truncate(time.Second)) {
+			continue
+		}
+		p, err := ParseProfile(name, sp.YAML)
 		if err != nil {
 			a.log.Warn("ignoring invalid stored profile", "profile", name, "err", err)
 			continue
 		}
 		profiles[name] = p
-		src[name] = y
+		src[name] = sp.YAML
 	}
 	if len(profiles) == 0 {
 		profiles["default"] = &filter.Profile{Name: "default"}
@@ -172,29 +220,38 @@ func (a *App) Profile(name string) (*filter.Profile, string, bool) {
 	return p, a.yamlSrc[name], ok
 }
 
-// SaveProfile validates and stores a profile.
+// SaveProfile validates a profile and stores it in the database and the
+// config file.
 func (a *App) SaveProfile(ctx context.Context, name, y string) (*filter.Profile, error) {
 	p, err := ParseProfile(name, y)
 	if err != nil {
 		return nil, err
 	}
+	cfg := a.effectiveConfig()
+	cfg.Profiles[name] = p
+	if _, err := a.UpdateConfig(ctx, cfg); err != nil {
+		return nil, err
+	}
+	// Keep the user's YAML (comments, layout) as the stored source.
 	if err := a.store.SaveProfile(ctx, name, y); err != nil {
 		return nil, err
 	}
 	a.mu.Lock()
-	a.profiles[name] = p
 	a.yamlSrc[name] = y
 	a.mu.Unlock()
+	p, _, _ = a.Profile(name)
 	return p, nil
 }
 
-// DeleteProfile removes a stored profile (profiles from config.yaml reappear
-// with their original values).
+// DeleteProfile removes a profile from the database and the config file.
 func (a *App) DeleteProfile(ctx context.Context, name string) error {
 	if err := a.store.DeleteProfile(ctx, name); err != nil {
 		return err
 	}
-	return a.loadProfiles(ctx)
+	cfg := a.effectiveConfig()
+	delete(cfg.Profiles, name)
+	_, err := a.UpdateConfig(ctx, cfg)
+	return err
 }
 
 func (a *App) allProfiles() []*filter.Profile {
@@ -216,7 +273,10 @@ func (a *App) RebuildMarket(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	ix := market.Build(ls, a.cfg.Market.MarketConfig(), time.Now(), a.ref)
+	a.mu.RLock()
+	ref := a.ref
+	a.mu.RUnlock()
+	ix := market.Build(ls, a.Config().Market.MarketConfig(), time.Now(), ref)
 	a.mu.Lock()
 	a.index = ix
 	a.mu.Unlock()

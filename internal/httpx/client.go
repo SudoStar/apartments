@@ -36,13 +36,39 @@ type Options struct {
 
 // Client is safe for concurrent use.
 type Client struct {
-	opts Options
 	http *http.Client
 	log  *slog.Logger
 
 	mu       sync.Mutex
+	opts     Options
 	limiters map[string]*rate.Limiter
 }
+
+// Update changes the politeness settings of a running client.
+func (c *Client) Update(userAgent string, minDelay, cacheTTL time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if userAgent != "" {
+		c.opts.UserAgent = userAgent
+	}
+	if minDelay > 0 && minDelay != c.opts.MinDelay {
+		c.opts.MinDelay = minDelay
+		for _, l := range c.limiters {
+			l.SetLimit(rate.Every(minDelay))
+		}
+	}
+	c.opts.CacheTTL = cacheTTL
+}
+
+// options returns a snapshot of the current options.
+func (c *Client) options() Options {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.opts
+}
+
+// MinDelay returns the current minimum delay between requests to a host.
+func (c *Client) MinDelay() time.Duration { return c.options().MinDelay }
 
 // New creates a Client.
 func New(opts Options, log *slog.Logger) *Client {
@@ -110,10 +136,11 @@ func (c *Client) Get(ctx context.Context, rawURL string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	opts := c.options()
 	var lastErr error
-	for attempt := 0; attempt <= c.opts.Retries; attempt++ {
+	for attempt := 0; attempt <= opts.Retries; attempt++ {
 		if attempt > 0 {
-			backoff := time.Duration(1<<attempt) * c.opts.MinDelay
+			backoff := time.Duration(1<<attempt) * opts.MinDelay
 			c.log.Debug("retrying", "url", rawURL, "attempt", attempt, "backoff", backoff, "err", lastErr)
 			if err := sleep(ctx, backoff); err != nil {
 				return nil, err
@@ -123,10 +150,10 @@ func (c *Client) Get(ctx context.Context, rawURL string) ([]byte, error) {
 			return nil, err
 		}
 		// Jitter so requests don't come in a perfectly regular rhythm.
-		if err := sleep(ctx, time.Duration(rand.Int64N(int64(c.opts.MinDelay/2)+1))); err != nil {
+		if err := sleep(ctx, time.Duration(rand.Int64N(int64(opts.MinDelay/2)+1))); err != nil {
 			return nil, err
 		}
-		b, retry, err := c.do(ctx, rawURL)
+		b, retry, err := c.do(ctx, rawURL, opts.UserAgent)
 		if err == nil {
 			c.toCache(rawURL, b)
 			return b, nil
@@ -139,12 +166,12 @@ func (c *Client) Get(ctx context.Context, rawURL string) ([]byte, error) {
 	return nil, lastErr
 }
 
-func (c *Client) do(ctx context.Context, rawURL string) (body []byte, retry bool, err error) {
+func (c *Client) do(ctx context.Context, rawURL, userAgent string) (body []byte, retry bool, err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, false, err
 	}
-	req.Header.Set("User-Agent", c.opts.UserAgent)
+	req.Header.Set("User-Agent", userAgent)
 	req.Header.Set("Accept", "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8")
 	req.Header.Set("Accept-Language", "de-AT,de;q=0.9,en;q=0.5")
 	start := time.Now()
@@ -169,12 +196,13 @@ func (c *Client) cachePath(rawURL string) string {
 }
 
 func (c *Client) fromCache(rawURL string) ([]byte, bool) {
-	if c.opts.CacheDir == "" || c.opts.CacheTTL <= 0 {
+	opts := c.options()
+	if opts.CacheDir == "" || opts.CacheTTL <= 0 {
 		return nil, false
 	}
 	p := c.cachePath(rawURL)
 	st, err := os.Stat(p)
-	if err != nil || time.Since(st.ModTime()) > c.opts.CacheTTL {
+	if err != nil || time.Since(st.ModTime()) > opts.CacheTTL {
 		return nil, false
 	}
 	b, err := os.ReadFile(p)
@@ -182,7 +210,7 @@ func (c *Client) fromCache(rawURL string) ([]byte, bool) {
 }
 
 func (c *Client) toCache(rawURL string, b []byte) {
-	if c.opts.CacheDir == "" || c.opts.CacheTTL <= 0 {
+	if opts := c.options(); opts.CacheDir == "" || opts.CacheTTL <= 0 {
 		return
 	}
 	p := c.cachePath(rawURL)
@@ -194,13 +222,14 @@ func (c *Client) toCache(rawURL string, b []byte) {
 
 // PruneCache removes cache files older than the TTL.
 func (c *Client) PruneCache() {
-	if c.opts.CacheDir == "" {
+	opts := c.options()
+	if opts.CacheDir == "" {
 		return
 	}
-	entries, _ := os.ReadDir(c.opts.CacheDir)
+	entries, _ := os.ReadDir(opts.CacheDir)
 	for _, e := range entries {
-		if info, err := e.Info(); err == nil && time.Since(info.ModTime()) > c.opts.CacheTTL {
-			os.Remove(filepath.Join(c.opts.CacheDir, e.Name()))
+		if info, err := e.Info(); err == nil && time.Since(info.ModTime()) > opts.CacheTTL {
+			os.Remove(filepath.Join(opts.CacheDir, e.Name()))
 		}
 	}
 }

@@ -72,6 +72,9 @@ func (s *Source) Search(ctx context.Context, q source.Query, fn source.PageFunc)
 		}
 		st.Pages++
 		st.Found += len(res.Listings)
+		if page == 1 {
+			q.ReportTotal(min(maxPages, max(1, (res.RowsFound+rowsPerPage-1)/rowsPerPage)))
+		}
 		if err := fn(page, res.Listings); err != nil {
 			return st, err
 		}

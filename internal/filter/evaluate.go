@@ -8,6 +8,7 @@ import (
 
 	"apartments/internal/domain"
 	"apartments/internal/extract"
+	"apartments/internal/transit"
 )
 
 // unknownScore is assigned to a soft criterion whose value is unknown:
@@ -113,6 +114,9 @@ func (p *Profile) checkHard(l *domain.Listing, r *Result) {
 	if h.ExcludeLeasehold && l.Leasehold == domain.Yes {
 		fail("leasehold (Baurecht)")
 	}
+	if h.ExcludeGasHeating {
+		tri(true, extract.GasHeating(l), domain.Yes, "heating fuel", "gas heating")
+	}
 	if h.ExcludeProjects && l.Project {
 		fail("new-build project unit")
 	}
@@ -213,6 +217,11 @@ func (p *Profile) score(l *domain.Listing, marketDev *float64, r *Result) {
 		}
 	}
 
+	if t := s.Transit; t.Weight > 0 {
+		sc, note, known := t.score(l)
+		add("public transport", t.Weight, sc, !known, note)
+	}
+
 	text := l.Text()
 	for _, k := range s.Keywords {
 		label := k.Label
@@ -237,6 +246,55 @@ func (p *Profile) score(l *domain.Listing, marketDev *float64, r *Result) {
 	} else {
 		r.Score = 100
 	}
+}
+
+// score rates transit access. Coordinates from the portal or a geocoded
+// house number are authoritative; a street-level location is combined with
+// what the text says (best of both); without coordinates only the text counts.
+func (t TransitPref) score(l *domain.Listing) (score float64, note string, known bool) {
+	full, maxD := t.Distances()
+	factor := func(d float64) float64 {
+		if d <= full {
+			return 1
+		}
+		return clamp01(1 - (d-full)/(maxD-full))
+	}
+	best, bestNote := -1.0, ""
+	consider := func(v float64, note string) {
+		if v > best {
+			best, bestNote = v, note
+		}
+	}
+	if l.HasLocation() {
+		near := transit.Nearest(l.Lat, l.Lon, maxD)
+		for _, n := range near {
+			consider(t.LineValue(n.Line, string(n.Kind))*factor(n.Distance), n.Line+" "+n.Name+" "+transit.FormatDistance(n.Distance))
+		}
+		if best < 0 {
+			consider(0, "no U/S-Bahn or tram within "+transit.FormatDistance(maxD))
+		}
+		if l.GeoPrecision == "street" {
+			bestNote += " (street middle)"
+		}
+		if l.GeoPrecision != "street" {
+			return best, bestNote, true
+		}
+	}
+	for _, m := range transit.Mentions(l.Text()) {
+		what := m.Line
+		if what == "" {
+			what = transit.KindLabel(m.Kind)
+		}
+		dist := "nearby"
+		if !m.Assumed {
+			dist = "~" + transit.FormatDistance(m.Distance)
+		}
+		consider(t.LineValue(m.Line, string(m.Kind))*factor(m.Distance), what+" "+dist+" (per description)")
+	}
+	if best < 0 {
+		return 0, "location unknown", false
+	}
+	return best, bestNote, true
 }
 
 // Score maps v onto 0..1 according to the range and its tolerance band.

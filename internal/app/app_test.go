@@ -2,9 +2,12 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -172,5 +175,122 @@ func TestDedupRules(t *testing.T) {
 	}
 	if _, ok := g[5]; ok {
 		t.Error("project units with different prices should not be grouped")
+	}
+}
+
+func TestEstimate(t *testing.T) {
+	now := time.Now()
+	steps := []Step{
+		// 10 pages done in 30 s → 3 s/request measured for "scrape".
+		{Name: "a · result pages", State: "done", Done: 10, Total: 10, kind: "scrape", prior: time.Second,
+			started: now.Add(-40 * time.Second), finished: now.Add(-10 * time.Second)},
+		{Name: "a · detail pages", State: "running", Done: 2, Total: 12, kind: "scrape", prior: time.Second,
+			started: now.Add(-10 * time.Second)},
+		{Name: "geo", State: "pending", Total: 0, Estimated: true, kind: "geo", prior: time.Second},
+	}
+	pct, eta, ok := estimate(steps, now)
+	// Measured: 40 s for 12 requests → 3.33 s each; 10 remaining → ~33 s.
+	if !ok || eta < 30*time.Second || eta > 36*time.Second {
+		t.Errorf("eta = %v", eta)
+	}
+	if pct < 50 || pct > 60 {
+		t.Errorf("pct = %v", pct)
+	}
+}
+
+// slowSource blocks in Search until its context is cancelled.
+type slowSource struct{ fakeSource }
+
+func (s *slowSource) Search(ctx context.Context, q source.Query, fn source.PageFunc) (source.Stats, error) {
+	q.ReportTotal(7)
+	if err := fn(1, []domain.Listing{lst(s.name, "p1", 1030, 300000, 60)}); err != nil {
+		return source.Stats{}, err
+	}
+	<-ctx.Done()
+	return source.Stats{Pages: 1}, ctx.Err()
+}
+
+func TestStartAndCancel(t *testing.T) {
+	src := &slowSource{fakeSource{name: "slow"}}
+	a := newTestApp(t, src)
+	a.life = context.Background()
+	if err := a.StartScrape(ScrapeOptions{NoGeocode: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.StartScrape(ScrapeOptions{}); err != ErrBusy {
+		t.Errorf("second start: %v, want ErrBusy", err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		st := a.Status()
+		if len(st.Steps) > 0 && st.Steps[0].Done == 1 && st.Steps[0].Total == 7 && !st.Steps[0].Estimated {
+			if !st.Running || !st.HasETA {
+				t.Errorf("status while running: %+v", st)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("progress not reported: %+v", st)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	a.Cancel()
+	for a.Status().Running && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	st := a.Status()
+	if st.Running || !strings.Contains(st.LastError, "cancelled") {
+		t.Errorf("after cancel: %+v", st)
+	}
+	// The page fetched before cancelling was kept.
+	if ls, _ := a.store.All(context.Background(), true); len(ls) != 1 {
+		t.Errorf("listings kept = %d, want 1", len(ls))
+	}
+	if runs, _ := a.store.RecentRuns(context.Background(), 1); len(runs) != 1 || runs[0].Error == "" {
+		t.Errorf("run not recorded as cancelled: %+v", runs)
+	}
+}
+
+func TestProfileFileVsDatabase(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config.yaml")
+	write := func(price int) {
+		y := fmt.Sprintf("profiles:\n  default:\n    hard: {price_max: %d}\n", price)
+		if err := os.WriteFile(cfgPath, []byte(y), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	open := func() *App {
+		cfg, err := config.Load(cfgPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.DB, cfg.CacheDir, cfg.ReferencePrices = filepath.Join(dir, "t.db"), "", ""
+		st, err := store.Open(cfg.DB)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { st.Close() })
+		a, err := New(ctx, cfg, st, slog.New(slog.NewTextHandler(io.Discard, nil)), Options{ConfigPath: cfgPath})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	write(400000)
+	a := open()
+	if _, err := a.SaveProfile(ctx, "default", "hard: {price_max: 500000}\n"); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(cfgPath); !strings.Contains(string(b), "500000") {
+		t.Errorf("UI save not written to file:\n%s", b)
+	}
+	// A later hand edit of the file wins over the older database copy.
+	time.Sleep(1100 * time.Millisecond)
+	write(600000)
+	b := open()
+	if p, _, _ := b.Profile("default"); p.Hard.PriceMax != 600000 {
+		t.Errorf("price_max = %v, want the file's 600000", p.Hard.PriceMax)
 	}
 }

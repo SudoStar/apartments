@@ -1,6 +1,6 @@
 {{define "content"}}{{with .Data}}
-<h1>Scraper</h1>
-<p class="sub">Sources: {{range $i, $s := .Sources}}{{if $i}}, {{end}}{{$s.Label}}{{end}} · {{if .Config.Scrape.Interval}}every {{.Config.Scrape.Interval}}{{else}}automatic scraping off{{end}} · ≥ {{.Config.Scrape.MinDelay}} between requests per site · max {{.Config.Scrape.MaxPages}} pages per search.</p>
+<h1>Search runs</h1>
+<p class="sub">Sources: {{range $i, $s := .Sources}}{{if $i}}, {{end}}{{$s.Label}}{{else}}none enabled{{end}} · {{if .Config.Scrape.Interval}}automatically every {{.Interval}}{{else}}automatic runs off{{end}} · ≥ {{.Config.Scrape.MinDelay}} between requests per site · max {{.Config.Scrape.MaxPages}} pages per search · <a href="/settings#scraping">change</a></p>
 <div class="card" style="margin-bottom:20px">
   {{template "status" $}}
 </div>
@@ -17,14 +17,41 @@
 </table>
 {{end}}{{end}}
 
-{{define "status"}}{{with .Status}}
-<div {{if .Running}}hx-get="/admin/status" hx-trigger="every 2s" hx-swap="outerHTML" hx-target="#status"{{end}} id="status">
+{{define "status"}}{{$d := .Data}}{{with .Status}}
+<div id="status" {{if .Running}}hx-get="/admin/status?poll=1" hx-trigger="every 1500ms" hx-swap="outerHTML"{{end}}>
   {{if .Running}}
-    <p><b>Scraping…</b> started {{ago .StartedAt}} · {{.Progress}}</p>
+    <div class="run-head">
+      <b>{{if .Cancelling}}Cancelling…{{else}}Searching…{{end}}</b>
+      <span class="count">started {{ago .StartedAt}}{{if .HasETA}} · <b class="eta">{{eta .ETA}} left</b>{{end}}</span>
+      <span class="spacer"></span>
+      {{if not .Cancelling}}<form method="post" action="/scrape/cancel" hx-post="/scrape/cancel" hx-target="#status" hx-swap="outerHTML"><button class="ghost" type="submit">Cancel</button></form>{{end}}
+    </div>
+    <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{pctf .Percent}}"><i style="width:{{pctw .Percent}}"></i></div>
+    <p class="count" style="margin:6px 0 12px">{{pctf .Percent}} % · {{.Progress}}</p>
+    <table class="steps">
+      {{range .Steps}}<tr class="st-{{.State}}">
+        <td>{{.Name}}</td>
+        <td class="bar"><span><i style="width:{{stepw .Fraction}}"></i></span></td>
+        <td class="num">{{if eq .State "skipped"}}skipped{{else}}{{.Done}} / {{if .Estimated}}~{{end}}{{.Total}}{{end}}</td>
+        <td class="state">{{if eq .State "running"}}●{{else if eq .State "done"}}✓{{else if eq .State "failed"}}✕{{end}}</td>
+      </tr>{{end}}
+    </table>
+    <p class="help" style="margin-bottom:0">Time left is estimated from the request rate so far and, until a source reports its result count, from its previous run. Requests are deliberately slow (≥ {{$d.Config.Scrape.MinDelay}} per site).</p>
   {{else}}
-    <p>{{if isZero .Finished}}No scrape since the server started.{{else}}Last run finished {{ago .Finished}}.{{end}}</p>
+    <p style="margin-top:0">{{if isZero .Finished}}No search since the server started.{{else}}Last search finished {{ago .Finished}}.{{end}}
+      {{if not (isZero .NextRun)}}Next automatic search {{until .NextRun}}.{{else}}Automatic searches are off (<a href="/settings#scraping">set an interval</a>).{{end}}</p>
     {{with .LastError}}<p class="errtext">{{.}}</p>{{end}}
-    <form method="post" action="/scrape" hx-post="/scrape" hx-target="#status" hx-swap="outerHTML"><button type="submit">Scrape now</button></form>
+    <form method="post" action="/scrape" hx-post="/scrape" hx-target="#status" hx-swap="outerHTML" class="bar" style="margin-bottom:0">
+      <input type="hidden" name="pick_sources" value="1">
+      {{range $d.Sources}}<label class="check"><input type="checkbox" name="source" value="{{.Name}}" checked> {{.Label}}</label>{{end}}
+      <label>Max pages per search <input type="number" name="max_pages" min="1" placeholder="{{$d.Config.Scrape.MaxPages}}" style="width:90px"></label>
+      <label class="check"><input type="checkbox" name="no_detail" value="1"> skip detail pages</label>
+      {{if $d.Config.Scrape.Geocode}}<label class="check"><input type="checkbox" name="no_geocode" value="1"> skip address lookups</label>{{end}}
+      <span class="spacer"></span>
+      <button type="submit">Start search</button>
+    </form>
   {{end}}
 </div>
 {{end}}{{end}}
+
+{{define "statuspill"}}{{template "pill" .Status}}{{end}}

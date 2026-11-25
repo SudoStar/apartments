@@ -2,7 +2,6 @@
 package config
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -10,8 +9,7 @@ import (
 	"sort"
 	"time"
 
-	"gopkg.in/yaml.v3"
-
+	"apartments/internal/domain"
 	"apartments/internal/filter"
 	"apartments/internal/market"
 )
@@ -37,6 +35,7 @@ type Scrape struct {
 	MaxPages        int                     `yaml:"max_pages"`
 	DetailMaxPerRun int                     `yaml:"detail_max_per_run"`
 	DetailMaxAge    Duration                `yaml:"detail_max_age"`
+	Geocode         bool                    `yaml:"geocode"`   // look up street addresses (data.wien.gv.at) for transit scoring
 	Districts       []int                   `yaml:"districts"` // empty = union of all profiles' hard districts
 	Sources         map[string]SourceConfig `yaml:"sources"`
 }
@@ -78,9 +77,11 @@ func Default() *Config {
 			MaxPages:        50,
 			DetailMaxPerRun: 150,
 			DetailMaxAge:    Duration(7 * 24 * time.Hour),
+			Geocode:         true,
 			Sources: map[string]SourceConfig{
-				"willhaben":   {Enabled: true},
-				"derstandard": {Enabled: true},
+				"willhaben":         {Enabled: true},
+				"derstandard":       {Enabled: true},
+				"immobilienscout24": {Enabled: true},
 			},
 		},
 		Market:   Market{WindowDays: 90, MinSample: 8, ThresholdPct: 10},
@@ -90,17 +91,12 @@ func Default() *Config {
 
 // Load reads path, applying defaults for missing values.
 func Load(path string) (*Config, error) {
-	cfg := Default()
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	dec := yaml.NewDecoder(bytes.NewReader(b))
-	dec.KnownFields(true)
-	if err := dec.Decode(cfg); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
-	}
-	if err := cfg.Validate(); err != nil {
+	cfg, err := Parse(b)
+	if err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	return cfg, nil
@@ -114,6 +110,26 @@ func (c *Config) Validate() error {
 	}
 	if c.Scrape.Interval > 0 && c.Scrape.Interval.D() < 30*time.Minute {
 		errs = append(errs, errors.New("scrape.interval must be at least 30m"))
+	}
+	if c.Scrape.MaxPages < 1 {
+		errs = append(errs, errors.New("scrape.max_pages must be at least 1"))
+	}
+	if c.Scrape.DetailMaxPerRun < 0 {
+		errs = append(errs, errors.New("scrape.detail_max_per_run must be ≥ 0"))
+	}
+	if c.Scrape.CacheTTL < 0 || c.Scrape.DetailMaxAge < 0 {
+		errs = append(errs, errors.New("scrape durations must not be negative"))
+	}
+	for _, d := range c.Scrape.Districts {
+		if _, ok := domain.DistrictByPostcode(d); !ok || d%10 != 0 {
+			errs = append(errs, fmt.Errorf("scrape.districts: %d is not a Vienna district postcode (1010…1230)", d))
+		}
+	}
+	if c.Market.WindowDays < 1 || c.Market.MinSample < 1 || c.Market.ThresholdPct < 0 {
+		errs = append(errs, errors.New("market: window_days and min_sample must be ≥ 1, threshold_pct ≥ 0"))
+	}
+	if c.DB == "" || c.Listen == "" {
+		errs = append(errs, errors.New("db and listen must not be empty"))
 	}
 	for name, p := range c.Profiles {
 		if p == nil {

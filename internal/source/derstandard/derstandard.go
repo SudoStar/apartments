@@ -68,7 +68,7 @@ func (s *Source) Search(ctx context.Context, q source.Query, fn source.PageFunc)
 	}
 	complete := true
 	pageNo := 0
-	for _, d := range districts {
+	for i, d := range districts {
 		seen := map[string]bool{}
 		districtDone := false
 		for page := 1; page <= maxPages; page++ {
@@ -103,6 +103,10 @@ func (s *Source) Search(ctx context.Context, q source.Query, fn source.PageFunc)
 			}
 		}
 		complete = complete && districtDone
+		// Estimate the remaining districts from the average so far.
+		if rest := len(districts) - i - 1; rest > 0 {
+			q.ReportTotal(st.Pages + (st.Pages*rest+i)/(i+1))
+		}
 	}
 	st.Complete = complete
 	return st, nil
@@ -369,6 +373,10 @@ func applyProperty(l *domain.Listing, label, value string) {
 		}
 	case lb == "heizungsart" || lb == "heizung":
 		l.Heating = value
+	case lb == "befeuerungsart" || lb == "befeuerung" || lb == "energietraeger":
+		if v := extract.Fold(value); v != "keine angabe" {
+			l.Fuel = value
+		}
 	case strings.HasPrefix(lb, "heizwaermebedarf (hwb) klasse"):
 		l.EnergyClass = value
 	case lb == "stockwerk" || lb == "etage" || lb == "geschoss":

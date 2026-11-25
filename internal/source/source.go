@@ -24,6 +24,17 @@ type Fetcher interface {
 type Query struct {
 	Districts []int // Vienna postcodes; empty = all of Vienna
 	MaxPages  int   // per search (0 = source default)
+	// OnTotal, if set, receives the source's current estimate of the total
+	// number of result pages it will fetch (for progress display). It may be
+	// called repeatedly as the estimate improves.
+	OnTotal func(pages int)
+}
+
+// ReportTotal calls q.OnTotal if set.
+func (q Query) ReportTotal(pages int) {
+	if q.OnTotal != nil && pages > 0 {
+		q.OnTotal(pages)
+	}
 }
 
 // Stats summarizes a search.

@@ -63,12 +63,18 @@ type Listing struct {
 	Address string  `json:"address,omitempty"`
 	Lat     float64 `json:"lat,omitempty"`
 	Lon     float64 `json:"lon,omitempty"`
+	// GeoPrecision says where Lat/Lon come from: "portal" (the listing),
+	// "address" (geocoded house number) or "street" (geocoded street middle,
+	// GeoUncertainty metres either way).
+	GeoPrecision   string  `json:"geo_precision,omitempty"`
+	GeoUncertainty float64 `json:"geo_uncertainty,omitempty"`
 
 	Floor        *int     `json:"floor,omitempty"`
 	YearBuilt    *int     `json:"year_built,omitempty"`
 	BuildingType string   `json:"building_type,omitempty"` // Altbau / Neubau
 	Condition    string   `json:"condition,omitempty"`
-	Heating      string   `json:"heating,omitempty"`
+	Heating      string   `json:"heating,omitempty"` // system (Etagenheizung, Fernwärme…), sometimes the fuel
+	Fuel         string   `json:"fuel,omitempty"`    // Befeuerungsart (Gas, Öl, Wärmepumpe…), if stated separately
 	EnergyClass  string   `json:"energy_class,omitempty"`
 	OutdoorTypes []string `json:"outdoor_types,omitempty"` // Balkon, Terrasse, Loggia, Garten…
 	OutdoorArea  float64  `json:"outdoor_area,omitempty"`
@@ -99,6 +105,9 @@ func (l *Listing) PricePerM2() float64 {
 	}
 	return l.Price / l.Area
 }
+
+// HasLocation reports whether coordinates are known.
+func (l *Listing) HasLocation() bool { return l.Lat != 0 && l.Lon != 0 }
 
 // Key uniquely identifies a listing within its source.
 func (l *Listing) Key() string { return l.Source + ":" + l.ExternalID }
@@ -158,12 +167,18 @@ func (l *Listing) Merge(o *Listing) {
 	str(&l.BuildingType, o.BuildingType)
 	str(&l.Condition, o.Condition)
 	str(&l.Heating, o.Heating)
+	str(&l.Fuel, o.Fuel)
 	str(&l.EnergyClass, o.EnergyClass)
 	num(&l.Price, o.Price)
 	num(&l.Area, o.Area)
 	num(&l.Rooms, o.Rooms)
-	num(&l.Lat, o.Lat)
-	num(&l.Lon, o.Lon)
+	if o.Lat > 0 && o.Lon > 0 {
+		l.Lat, l.Lon = o.Lat, o.Lon
+		l.GeoPrecision, l.GeoUncertainty = o.GeoPrecision, o.GeoUncertainty
+		if l.GeoPrecision == "" {
+			l.GeoPrecision = "portal"
+		}
+	}
 	num(&l.OutdoorArea, o.OutdoorArea)
 	num(&l.OperatingCosts, o.OperatingCosts)
 	if o.District != 0 {

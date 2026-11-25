@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"apartments/internal/domain"
+	"apartments/internal/transit"
 )
 
 // Profile is a named set of hard and soft criteria.
@@ -37,7 +38,10 @@ type Hard struct {
 	ExcludeRented    bool     `yaml:"exclude_rented,omitempty" json:"exclude_rented,omitempty"`
 	ExcludeLeasehold bool     `yaml:"exclude_leasehold,omitempty" json:"exclude_leasehold,omitempty"`
 	ExcludeProjects  bool     `yaml:"exclude_projects,omitempty" json:"exclude_projects,omitempty"`
-	ExcludeKeywords  []string `yaml:"exclude_keywords,omitempty" json:"exclude_keywords,omitempty"`
+	// ExcludeGasHeating drops listings heated with gas (Gastherme,
+	// Gas-Etagenheizung, …). Listings that don't name the fuel are unverified.
+	ExcludeGasHeating bool     `yaml:"exclude_gas_heating,omitempty" json:"exclude_gas_heating,omitempty"`
+	ExcludeKeywords   []string `yaml:"exclude_keywords,omitempty" json:"exclude_keywords,omitempty"`
 	// StrictUnknown excludes listings whose value for a hard criterion is unknown.
 	StrictUnknown bool `yaml:"strict_unknown,omitempty" json:"strict_unknown,omitempty"`
 }
@@ -91,6 +95,59 @@ type KeywordPref struct {
 	Avoid  bool     `yaml:"avoid,omitempty" json:"avoid,omitempty"`
 }
 
+// TransitPref rewards closeness to rail-bound public transport (U-Bahn,
+// S-Bahn, tram; buses don't count). Each line has a value 0..1 (Lines); a
+// stop within FullWithin metres earns the line's full value, falling
+// linearly to 0 at MaxDistance. The best line counts.
+//
+// Location comes from the listing's coordinates (portal or geocoded
+// address); without them, lines the description mentions are used ("U6 in
+// 3 Gehminuten"), assuming 500 m when no distance is given.
+type TransitPref struct {
+	Weight      float64            `yaml:"weight,omitempty" json:"weight,omitempty"`
+	FullWithin  float64            `yaml:"full_within,omitempty" json:"full_within,omitempty"`   // m, default 300
+	MaxDistance float64            `yaml:"max_distance,omitempty" json:"max_distance,omitempty"` // m, default 1000
+	Lines       map[string]float64 `yaml:"lines,omitempty" json:"lines,omitempty"`               // line or mode (U, S, tram) → 0..1
+}
+
+// DefaultTransitLines ranks U6, U4 and U3 highest, then the other U-Bahn
+// lines, then S-Bahn, then trams. Keys are lines or modes (U, S, tram).
+var DefaultTransitLines = map[string]float64{"U6": 1, "U4": 1, "U3": 1, "U": 0.8, "S": 0.6, "tram": 0.35}
+
+// Defaults for TransitPref distances (metres, straight line).
+const (
+	DefaultTransitFullWithin  = 300
+	DefaultTransitMaxDistance = 1000
+)
+
+// LineValue returns the value of a line. A line's own entry (in Lines, then
+// in DefaultTransitLines) beats its mode's entry (same order).
+func (t TransitPref) LineValue(line, mode string) float64 {
+	for _, key := range []string{line, mode} {
+		if key == "" {
+			continue
+		}
+		for _, m := range []map[string]float64{t.Lines, DefaultTransitLines} {
+			if v, ok := m[key]; ok {
+				return v
+			}
+		}
+	}
+	return 0
+}
+
+// Distances returns FullWithin and MaxDistance with defaults applied.
+func (t TransitPref) Distances() (full, maxD float64) {
+	full, maxD = t.FullWithin, t.MaxDistance
+	if maxD <= 0 {
+		maxD = DefaultTransitMaxDistance
+	}
+	if full <= 0 {
+		full = min(DefaultTransitFullWithin, maxD)
+	}
+	return full, maxD
+}
+
 // Soft criteria contribute to a weighted score; a weight of 0 disables one.
 type Soft struct {
 	Price               Range            `yaml:"price,omitempty" json:"price,omitzero"`
@@ -106,6 +163,7 @@ type Soft struct {
 	CommissionFree      Pref             `yaml:"commission_free,omitempty" json:"commission_free,omitzero"`
 	BuildingType        BuildingTypePref `yaml:"building_type,omitempty" json:"building_type,omitzero"`
 	BelowMarket         MarketPref       `yaml:"below_market,omitempty" json:"below_market,omitzero"`
+	Transit             TransitPref      `yaml:"transit,omitempty" json:"transit,omitzero"`
 	Keywords            []KeywordPref    `yaml:"keywords,omitempty" json:"keywords,omitempty"`
 }
 
@@ -152,6 +210,19 @@ func (p *Profile) Validate() error {
 	}
 	if m := s.BelowMarket; m.Best != 0 && m.Worst != 0 && m.Best >= m.Worst {
 		errs = append(errs, errors.New("soft.below_market: best must be lower than worst"))
+	}
+	if t := s.Transit; t.Weight < 0 || t.FullWithin < 0 || t.MaxDistance < 0 {
+		errs = append(errs, errors.New("soft.transit: weight and distances must be ≥ 0"))
+	} else if full, maxD := t.Distances(); full > maxD {
+		errs = append(errs, fmt.Errorf("soft.transit: full_within (%g) > max_distance (%g)", full, maxD))
+	}
+	for k, v := range s.Transit.Lines {
+		if v < 0 || v > 1 {
+			errs = append(errs, fmt.Errorf("soft.transit.lines.%s: value must be between 0 and 1", k))
+		}
+		if _, ok := transit.LineKind(k); !ok && k != string(transit.Subway) && k != string(transit.Rail) && k != string(transit.Tram) {
+			errs = append(errs, fmt.Errorf("soft.transit.lines: unknown line %q (use e.g. U6, S45, 49, or U / S / tram)", k))
+		}
 	}
 	for i, k := range s.Keywords {
 		if len(k.Words) == 0 {

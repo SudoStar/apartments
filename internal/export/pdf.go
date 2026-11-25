@@ -14,6 +14,7 @@ import (
 	"apartments/internal/app"
 	"apartments/internal/domain"
 	"apartments/internal/filter"
+	"apartments/internal/transit"
 )
 
 // Report is the input for a PDF export.
@@ -345,6 +346,9 @@ func (w *writer) notes() {
 		"Merkmale wie Lift, Stockwerk, Provision oder Betriebskosten stammen teils aus dem Beschreibungstext und können ungenau sein. Alle Angaben ohne Gewähr - bitte im Originalinserat prüfen."), "", "L", false)
 }
 
+var deTransit = strings.NewReplacer("(per description)", "(laut Beschreibung)", "no U/S-Bahn within 1 km",
+	"keine U-/S-Bahn im Umkreis von 1 km", "tram ", "Bim ", "tram", "Straßenbahn")
+
 func factList(l *domain.Listing) [][2]string {
 	var f [][2]string
 	add := func(k, v string) {
@@ -364,6 +368,7 @@ func factList(l *domain.Listing) [][2]string {
 		}
 	}
 	add("Freifläche", out)
+	add("Öffis", deTransit.Replace(transit.Brief(l.Lat, l.Lon, l.Text())))
 	bt := l.BuildingType
 	if l.YearBuilt != nil {
 		bt = strings.TrimSpace(fmt.Sprintf("%s, Bj. %d", bt, *l.YearBuilt))
@@ -379,7 +384,11 @@ func factList(l *domain.Listing) [][2]string {
 	add("Betriebskosten", bk)
 	prov := map[domain.Tri]string{domain.Yes: "provisionsfrei", domain.No: "mit Provision"}[l.CommissionFree]
 	add("Provision", orDash(prov))
-	add("Heizung", orDash(l.Heating))
+	heating := l.Heating
+	if l.Fuel != "" {
+		heating = strings.TrimPrefix(heating+", "+l.Fuel, ", ")
+	}
+	add("Heizung", orDash(heating))
 	add("Gefunden", l.FirstSeen.Local().Format("02.01.2006")+" · "+l.Source)
 	return f
 }
@@ -478,8 +487,9 @@ func hardSummary(h *filter.Hard) string {
 		p = append(p, strings.Join(h.BuildingTypes, "/"))
 	}
 	flags := map[string]bool{"mit Freifläche": h.RequireOutdoor, "mit Lift": h.RequireElevator,
-		"kein Baurecht": h.ExcludeLeasehold, "nicht vermietet": h.ExcludeRented, "keine Neubauprojekte": h.ExcludeProjects}
-	for _, k := range []string{"mit Freifläche", "mit Lift", "kein Baurecht", "nicht vermietet", "keine Neubauprojekte"} {
+		"kein Baurecht": h.ExcludeLeasehold, "nicht vermietet": h.ExcludeRented, "keine Neubauprojekte": h.ExcludeProjects,
+		"keine Gasheizung": h.ExcludeGasHeating}
+	for _, k := range []string{"mit Freifläche", "mit Lift", "kein Baurecht", "nicht vermietet", "keine Neubauprojekte", "keine Gasheizung"} {
 		if flags[k] {
 			p = append(p, k)
 		}
@@ -514,6 +524,7 @@ func softSummary(s *filter.Soft) string {
 		{"€/m²", s.PricePerM2.Weight}, {"Betriebskosten", s.OperatingCostsPerM2.Weight}, {"Baujahr", s.YearBuilt.Weight},
 		{"Freifläche", s.Outdoor.Weight}, {"Lift", s.Elevator.Weight}, {"Parkplatz", s.Parking.Weight},
 		{"provisionsfrei", s.CommissionFree.Weight}, {"Bauart", s.BuildingType.Weight}, {"unter Marktpreis", s.BelowMarket.Weight},
+		{"Öffi-Nähe", s.Transit.Weight},
 	}
 	for _, k := range s.Keywords {
 		name := k.Label

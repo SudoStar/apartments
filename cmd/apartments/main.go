@@ -62,23 +62,36 @@ func run() error {
 	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
 
-	cfg, err := config.Load(*cfgPath)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("%w — copy config.example.yaml to %s to get started", err, *cfgPath)
-		}
-		return err
-	}
-
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	cfg, err := config.Load(*cfgPath)
+	missing := errors.Is(err, os.ErrNotExist)
+	if err != nil && !missing {
+		return err
+	}
+	if missing {
+		cfg = config.Default()
+	}
 	st, err := store.Open(cfg.DB)
 	if err != nil {
 		return err
 	}
 	defer st.Close()
-	a, err := app.New(ctx, cfg, st, log)
+	if missing {
+		// Fall back to the settings last saved from the web UI, else defaults.
+		stored, ok, err := app.StoredConfig(ctx, st)
+		switch {
+		case err != nil:
+			return err
+		case ok:
+			log.Warn("config file not found; using the settings last saved in the web UI", "path", *cfgPath)
+			cfg = stored
+		default:
+			log.Warn("config file not found; starting with defaults — configure on the Settings page, it will be saved to "+*cfgPath, "path", *cfgPath)
+		}
+	}
+	a, err := app.New(ctx, cfg, st, log, app.Options{ConfigPath: *cfgPath})
 	if err != nil {
 		return err
 	}
@@ -113,25 +126,11 @@ func serve(ctx context.Context, a *app.App, log *slog.Logger, args []string) err
 	noSched := fs.Bool("no-scheduler", false, "don't scrape periodically (manual 'scrape now' still works)")
 	fs.Parse(args)
 
-	trigger := make(chan struct{}, 1)
-	if *noSched {
-		go func() {
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case <-trigger:
-					if err := a.Scrape(ctx, app.ScrapeOptions{}); err != nil {
-						log.Error("scrape", "err", err)
-					}
-				}
-			}
-		}()
-	} else {
-		go a.RunScheduler(ctx, trigger)
+	if !*noSched {
+		go a.RunScheduler(ctx)
 	}
 
-	h, err := web.New(a, log, trigger)
+	h, err := web.New(a, log)
 	if err != nil {
 		return err
 	}
@@ -154,8 +153,9 @@ func scrape(ctx context.Context, a *app.App, args []string) error {
 	src := fs.String("source", "", "comma-separated sources to scrape (default: all enabled)")
 	pages := fs.Int("limit", 0, "max result pages per search (default: config scrape.max_pages)")
 	noDetail := fs.Bool("no-detail", false, "skip detail pages")
+	noGeo := fs.Bool("no-geocode", false, "skip address lookups (used for public transport scoring)")
 	fs.Parse(args)
-	opts := app.ScrapeOptions{MaxPages: *pages, NoDetail: *noDetail}
+	opts := app.ScrapeOptions{MaxPages: *pages, NoDetail: *noDetail, NoGeocode: *noGeo}
 	if *src != "" {
 		opts.Sources = strings.Split(*src, ",")
 	}

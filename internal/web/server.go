@@ -13,15 +13,18 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"apartments/internal/app"
+	"apartments/internal/config"
 	"apartments/internal/domain"
 	"apartments/internal/filter"
 	"apartments/internal/market"
 	"apartments/internal/store"
+	"apartments/internal/transit"
 )
 
 //go:embed templates/*.html
@@ -32,17 +35,16 @@ var staticFS embed.FS
 
 // Server is the HTTP handler.
 type Server struct {
-	app     *app.App
-	log     *slog.Logger
-	trigger chan<- struct{}
-	pages   map[string]*template.Template
-	mux     *http.ServeMux
+	app   *app.App
+	log   *slog.Logger
+	pages map[string]*template.Template
+	mux   *http.ServeMux
 }
 
-// New creates the web server. trigger requests an immediate scrape.
-func New(a *app.App, log *slog.Logger, trigger chan<- struct{}) (*Server, error) {
-	s := &Server{app: a, log: log, trigger: trigger, pages: map[string]*template.Template{}}
-	for _, p := range []string{"index", "listing", "profiles", "market", "admin"} {
+// New creates the web server.
+func New(a *app.App, log *slog.Logger) (*Server, error) {
+	s := &Server{app: a, log: log, pages: map[string]*template.Template{}}
+	for _, p := range []string{"index", "listing", "profiles", "market", "admin", "settings"} {
 		t, err := template.New("").Funcs(funcs).ParseFS(templateFS,
 			"templates/layout.html", "templates/partials.html", "templates/"+p+".html")
 		if err != nil {
@@ -63,7 +65,11 @@ func New(a *app.App, log *slog.Logger, trigger chan<- struct{}) (*Server, error)
 	m.HandleFunc("GET /market", s.market)
 	m.HandleFunc("GET /admin", s.admin)
 	m.HandleFunc("GET /admin/status", s.adminStatus)
+	m.HandleFunc("GET /status/pill", s.statusPill)
 	m.HandleFunc("POST /scrape", s.scrapeNow)
+	m.HandleFunc("POST /scrape/cancel", s.cancelScrape)
+	m.HandleFunc("GET /settings", s.settings)
+	m.HandleFunc("POST /settings", s.saveSettings)
 	s.mux = m
 	return s, nil
 }
@@ -192,6 +198,7 @@ type listingData struct {
 	History []store.PricePoint
 	Hist    *histogram
 	Window  int
+	Transit []transit.Near // nearest stop per line (when coordinates are known)
 }
 
 func (s *Server) listing(w http.ResponseWriter, r *http.Request) {
@@ -212,6 +219,12 @@ func (s *Server) listing(w http.ResponseWriter, r *http.Request) {
 	}
 	d := listingData{S: sc, History: hist, Hist: buildHistogram(s.app.Market().Histogram(sc.L), sc.L.PricePerM2(), sc.Cmp.Median),
 		Window: s.app.Config().Market.WindowDays}
+	if sc.L.HasLocation() {
+		d.Transit = transit.Nearest(sc.L.Lat, sc.L.Lon, 1000)
+		if len(d.Transit) > 8 {
+			d.Transit = d.Transit[:8]
+		}
+	}
 	s.render(w, r, "listing", "layout", page{Title: sc.L.Title, Nav: "results", Profile: prof, Data: d})
 }
 
@@ -428,12 +441,13 @@ func sparkline(v []float64, w, h float64) string {
 	return b.String()
 }
 
-// --- admin ---
+// --- admin (scraper runs) ---
 
 type adminData struct {
-	Runs    []store.Run
-	Sources []sourceOpt
-	Config  any
+	Runs     []store.Run
+	Sources  []sourceOpt
+	Config   *config.Config
+	Interval string
 }
 
 func (s *Server) admin(w http.ResponseWriter, r *http.Request) {
@@ -442,26 +456,52 @@ func (s *Server) admin(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	d := adminData{Runs: runs, Config: s.app.Config()}
+	cfg := s.app.Config()
+	d := adminData{Runs: runs, Config: cfg, Interval: cfg.Scrape.Interval.String()}
 	for _, src := range s.app.Sources() {
 		d.Sources = append(d.Sources, sourceOpt{src.Name(), src.Label()})
 	}
-	s.render(w, r, "admin", "layout", page{Title: "Scraper", Nav: "admin", Data: d})
+	s.render(w, r, "admin", "layout", page{Title: "Search runs", Nav: "admin", Data: d})
 }
 
+// adminStatus renders the run card. While a run is polled (poll=1) and has
+// just finished, the whole page reloads to show the new run in the table.
 func (s *Server) adminStatus(w http.ResponseWriter, r *http.Request) {
-	s.render(w, r, "admin", "status", page{})
+	if r.URL.Query().Get("poll") == "1" && !s.app.Status().Running {
+		w.Header().Set("HX-Refresh", "true")
+	}
+	s.renderStatus(w, r)
+}
+
+func (s *Server) renderStatus(w http.ResponseWriter, r *http.Request) {
+	d := adminData{Config: s.app.Config()}
+	for _, src := range s.app.Sources() {
+		d.Sources = append(d.Sources, sourceOpt{src.Name(), src.Label()})
+	}
+	s.render(w, r, "admin", "status", page{Data: d})
+}
+
+func (s *Server) statusPill(w http.ResponseWriter, r *http.Request) {
+	s.render(w, r, "admin", "statuspill", page{})
 }
 
 func (s *Server) scrapeNow(w http.ResponseWriter, r *http.Request) {
-	select {
-	case s.trigger <- struct{}{}:
-	default: // a run is already queued
+	r.ParseForm()
+	if err := s.app.StartScrape(scrapeOptions(r, s.app)); err != nil && !errors.Is(err, app.ErrBusy) {
+		s.fail(w, err)
+		return
 	}
-	// Give the scheduler a moment to pick it up so the status shows "running".
-	time.Sleep(200 * time.Millisecond)
 	if r.Header.Get("HX-Request") == "true" {
-		s.render(w, r, "admin", "status", page{})
+		s.renderStatus(w, r)
+		return
+	}
+	http.Redirect(w, r, "/admin", http.StatusSeeOther)
+}
+
+func (s *Server) cancelScrape(w http.ResponseWriter, r *http.Request) {
+	s.app.Cancel()
+	if r.Header.Get("HX-Request") == "true" {
+		s.renderStatus(w, r)
 		return
 	}
 	http.Redirect(w, r, "/admin", http.StatusSeeOther)
@@ -515,7 +555,51 @@ var funcs = template.FuncMap{
 		}
 		return fmt.Sprintf("€ %.2f/m²", cost/area)
 	},
-	"add":      func(a, b int) int { return a + b },
+	"add": func(a, b int) int { return a + b },
+	"eta": func(d time.Duration) string {
+		switch {
+		case d < 10*time.Second:
+			return "a few seconds"
+		case d < time.Minute:
+			return fmt.Sprintf("about %d s", int(d.Seconds()/5)*5)
+		case d < time.Hour:
+			return fmt.Sprintf("about %d min", int(math.Ceil(d.Minutes())))
+		default:
+			return fmt.Sprintf("about %d h %d min", int(d.Hours()), int(d.Minutes())%60)
+		}
+	},
+	"until": func(t time.Time) string {
+		d := time.Until(t)
+		switch {
+		case d < time.Minute:
+			return "in less than a minute"
+		case d < time.Hour:
+			return fmt.Sprintf("in %d min", int(math.Ceil(d.Minutes())))
+		default:
+			return fmt.Sprintf("in %.1f h", d.Hours())
+		}
+	},
+	"meters":       transit.FormatDistance,
+	"transitBrief": func(l *domain.Listing) string { return transit.Brief(l.Lat, l.Lon, l.Text()) },
+	"kindLabel":    func(k transit.Kind) string { return transit.KindLabel(k) },
+	"fnum": func(v float64) string {
+		if v == 0 {
+			return ""
+		}
+		return strconv.FormatFloat(v, 'f', -1, 64)
+	},
+	"fnum0": func(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) },
+	"optint": func(p *int) string {
+		if p == nil {
+			return ""
+		}
+		return strconv.Itoa(*p)
+	},
+	"hasInt":   func(xs []int, x int) bool { return slices.Contains(xs, x) },
+	"hasStr":   func(xs []string, x string) bool { return slices.Contains(xs, x) },
+	"pctf":     func(f float64) string { return fmt.Sprintf("%.0f", f) },
+	"pctw":     func(f float64) string { return fmt.Sprintf("%.1f%%", math.Max(0, math.Min(100, f))) },
+	"stepw":    func(f float64) string { return fmt.Sprintf("%.0f%%", math.Max(0, math.Min(1, f))*100) },
 	"duration": func(a, b time.Time) string { return b.Sub(a).Round(time.Second).String() },
 	"deref":    func(i *int) int { return *i },
 	"sel": func(a, b string) template.HTMLAttr {

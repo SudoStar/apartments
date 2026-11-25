@@ -12,11 +12,12 @@
   <a class="brand" href="/">Wohnungssuche Wien</a>
   <nav class="main">
     <a href="/" class="{{if eq .Nav "results"}}on{{end}}">Results</a>
-    <a href="/profiles" class="{{if eq .Nav "profiles"}}on{{end}}">Profiles</a>
+    <a href="/admin" class="{{if eq .Nav "admin"}}on{{end}}">Search runs</a>
+    <a href="/settings" class="{{if eq .Nav "settings"}}on{{end}}">Settings</a>
+    <a href="/profiles" class="{{if eq .Nav "profiles"}}on{{end}}">Profiles (YAML)</a>
     <a href="/market" class="{{if eq .Nav "market"}}on{{end}}">Market</a>
-    <a href="/admin" class="{{if eq .Nav "admin"}}on{{end}}">Scraper</a>
   </nav>
-  {{template "statuspill" .Status}}
+  {{template "pill" .Status}}
 </div></header>
 <main><div class="wrap">
 {{template "content" .}}

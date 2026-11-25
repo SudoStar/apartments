@@ -1,3 +1,3 @@
-{{define "statuspill"}}{{if .Running}}<span class="status-pill running">● scraping… {{.Progress}}</span>{{else if not (isZero .Finished)}}<span class="status-pill">updated {{ago .Finished}}</span>{{end}}{{end}}
+{{define "pill"}}<a href="/admin" id="pill" class="status-pill{{if .Running}} running{{end}}" {{if .Running}}hx-get="/status/pill" hx-trigger="every 3s" hx-swap="outerHTML"{{end}}>{{if .Running}}● searching {{pctf .Percent}} %{{if .HasETA}} · ~{{eta .ETA}} left{{end}}{{else if not (isZero .Finished)}}updated {{ago .Finished}}{{end}}</a>{{end}}
 
 {{define "badge"}}{{if .OK}}<span class="badge {{.Class}}" title="{{eur .PricePerM2}}/m² vs. median {{eur .Median}}/m² · {{.Scope}} · n={{.N}} · cheaper than {{pct0 (sub100 .Percentile)}}% of comparables">{{pct .DeviationPct}} vs. market</span>{{else}}<span class="badge none">no market baseline</span>{{end}}{{end}}

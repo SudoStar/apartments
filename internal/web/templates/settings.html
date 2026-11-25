@@ -1,0 +1,159 @@
+{{define "content"}}{{with .Data}}
+<h1>Settings</h1>
+<p class="sub">Everything from the config file, editable here. Saving writes {{if .ConfigPath}}<code class="mono">{{.ConfigPath}}</code> (comments are kept) and{{end}} the database, and applies the changes right away{{if .MatchesOK}} · profile <b>{{.Name}}</b> currently matches <b>{{.Matches}}</b> active listings{{end}}.</p>
+{{if .Saved}}<div class="notice ok">Saved and applied. <a href="/?p={{.Name}}">Show results →</a></div>{{end}}
+{{with .Restart}}<div class="notice">Restart the server to apply: {{joinStr . ", "}}.</div>{{end}}
+{{if .Errors}}<div class="notice bad"><b>Not saved:</b><ul>{{range .Errors}}<li>{{.}}</li>{{end}}</ul></div>{{end}}
+
+<nav class="toc"><a href="#hard">Hard filters</a><a href="#soft">Soft criteria</a><a href="#transit">Public transport</a><a href="#keywords">Keywords</a><a href="#scraping">Scraping</a><a href="#market">Market</a><a href="#server">Server</a></nav>
+
+<form method="post" action="/settings" class="settings">
+<input type="hidden" name="profile" value="{{.Name}}">
+{{$p := .P}}
+
+<section class="card" id="hard">
+  <h2>Hard filters <small>· profile “{{.Name}}”</small></h2>
+  <p class="help">A listing that violates one is excluded. A listing that doesn't state a value is kept and flagged “unverified”, unless you tick <i>strict</i> below.</p>
+  <fieldset><legend>Districts <small>(none ticked = all of Vienna)</small></legend>
+    <div class="districts">{{range .Districts}}<label class="check"><input type="checkbox" name="hard.districts" value="{{.Postcode}}" {{checked (hasInt $p.Hard.Districts .Postcode)}}> {{.Number}}. {{.Name}}</label>{{end}}</div>
+  </fieldset>
+  <div class="fields">
+    <label>Price min (€)<input type="number" step="any" min="0" name="hard.price_min" value="{{fnum $p.Hard.PriceMin}}"></label>
+    <label>Price max (€)<input type="number" step="any" min="0" name="hard.price_max" value="{{fnum $p.Hard.PriceMax}}"></label>
+    <label>Area min (m²)<input type="number" step="any" min="0" name="hard.area_min" value="{{fnum $p.Hard.AreaMin}}"></label>
+    <label>Area max (m²)<input type="number" step="any" min="0" name="hard.area_max" value="{{fnum $p.Hard.AreaMax}}"></label>
+    <label>Rooms min<input type="number" step="any" min="0" name="hard.rooms_min" value="{{fnum $p.Hard.RoomsMin}}"></label>
+    <label>Rooms max<input type="number" step="any" min="0" name="hard.rooms_max" value="{{fnum $p.Hard.RoomsMax}}"></label>
+    <label>€/m² max<input type="number" step="any" min="0" name="hard.price_per_m2_max" value="{{fnum $p.Hard.PricePerM2Max}}"></label>
+    <label>Floor min <small>(0 = EG, empty = any)</small><input type="number" step="1" name="hard.floor_min" value="{{optint $p.Hard.FloorMin}}"></label>
+  </div>
+  <div class="checks">
+    <span class="lbl">Building type</span>
+    <label class="check"><input type="checkbox" name="hard.building_types" value="Altbau" {{checked (hasStr $p.Hard.BuildingTypes "Altbau")}}> Altbau</label>
+    <label class="check"><input type="checkbox" name="hard.building_types" value="Neubau" {{checked (hasStr $p.Hard.BuildingTypes "Neubau")}}> Neubau</label>
+    <small class="help">(none = both)</small>
+  </div>
+  <div class="checks">
+    <label class="check"><input type="checkbox" name="hard.require_outdoor" value="1" {{checked $p.Hard.RequireOutdoor}}> require outdoor space</label>
+    <label class="check"><input type="checkbox" name="hard.require_elevator" value="1" {{checked $p.Hard.RequireElevator}}> require elevator</label>
+    <label class="check"><input type="checkbox" name="hard.exclude_rented" value="1" {{checked $p.Hard.ExcludeRented}}> exclude rented-out</label>
+    <label class="check"><input type="checkbox" name="hard.exclude_leasehold" value="1" {{checked $p.Hard.ExcludeLeasehold}}> exclude Baurecht</label>
+    <label class="check"><input type="checkbox" name="hard.exclude_projects" value="1" {{checked $p.Hard.ExcludeProjects}}> exclude new-build project units</label>
+    <label class="check"><input type="checkbox" name="hard.exclude_gas_heating" value="1" {{checked $p.Hard.ExcludeGasHeating}}> exclude gas heating</label>
+    <label class="check"><input type="checkbox" name="hard.strict_unknown" value="1" {{checked $p.Hard.StrictUnknown}}> strict: also exclude listings with unknown values</label>
+  </div>
+  <label class="wide">Exclude listings mentioning <small>(comma-separated)</small><input type="text" name="hard.exclude_keywords" value="{{joinStr $p.Hard.ExcludeKeywords ", "}}" placeholder="Souterrain, Anlegerwohnung"></label>
+</section>
+
+<section class="card" id="soft">
+  <h2>Soft criteria <small>· weighted score 0–100</small></h2>
+  <p class="help">Weight 0 turns a criterion off. Inside min…max scores full points; outside, the score falls to 0 across the tolerance (absolute, or % of the bound). Unknown values score a neutral 0.5.</p>
+  <table class="form">
+    <thead><tr><th></th><th>min</th><th>max</th><th>tolerance</th><th>tolerance %</th><th>weight</th></tr></thead>
+    <tbody>{{range .Ranges}}<tr>
+      <th>{{.Label}}{{with .Unit}} <small>({{.}})</small>{{end}}{{with .Help}}<br><small class="help">{{.}}</small>{{end}}</th>
+      <td><input type="number" step="any" name="soft.{{.Key}}.min" value="{{fnum .R.Min}}"></td>
+      <td><input type="number" step="any" name="soft.{{.Key}}.max" value="{{fnum .R.Max}}"></td>
+      <td><input type="number" step="any" min="0" name="soft.{{.Key}}.tolerance" value="{{fnum .R.Tolerance}}"></td>
+      <td><input type="number" step="any" min="0" name="soft.{{.Key}}.tolerance_pct" value="{{fnum .R.TolerancePct}}"></td>
+      <td><input type="number" step="any" min="0" name="soft.{{.Key}}.weight" value="{{fnum .R.Weight}}" class="w"></td>
+    </tr>{{end}}</tbody>
+  </table>
+  <table class="form" style="margin-top:14px">
+    <thead><tr><th>Preference</th><th>weight</th><th colspan="2"></th></tr></thead>
+    <tbody>
+    {{range .Prefs}}<tr><th>{{.Label}}</th>
+      <td><input type="number" step="any" min="0" name="soft.{{.Key}}.weight" value="{{fnum .P.Weight}}" class="w"></td>
+      <td colspan="2"><label class="check"><input type="checkbox" name="soft.{{.Key}}.avoid" value="1" {{checked .P.Avoid}}> prefer without</label></td></tr>{{end}}
+    <tr><th>Elevator</th>
+      <td><input type="number" step="any" min="0" name="soft.elevator.weight" value="{{fnum $p.Soft.Elevator.Weight}}" class="w"></td>
+      <td colspan="2"><label class="inline">not needed up to floor <input type="number" step="1" name="soft.elevator.not_needed_up_to_floor" value="{{optint $p.Soft.Elevator.NotNeededUpToFloor}}" style="width:70px"></label>
+        <label class="check"><input type="checkbox" name="soft.elevator.avoid" value="1" {{checked $p.Soft.Elevator.Avoid}}> prefer without</label></td></tr>
+    <tr><th>Building type</th>
+      <td><input type="number" step="any" min="0" name="soft.building_type.weight" value="{{fnum $p.Soft.BuildingType.Weight}}" class="w"></td>
+      <td colspan="2"><label class="inline">prefer <select name="soft.building_type.prefer"><option value="">–</option><option {{sel $p.Soft.BuildingType.Prefer "Altbau"}}>Altbau</option><option {{sel $p.Soft.BuildingType.Prefer "Neubau"}}>Neubau</option></select></label></td></tr>
+    <tr><th>Below market price<br><small class="help">% vs. local median €/m²</small></th>
+      <td><input type="number" step="any" min="0" name="soft.below_market.weight" value="{{fnum $p.Soft.BelowMarket.Weight}}" class="w"></td>
+      <td><label class="inline">full points at <input type="number" step="any" name="soft.below_market.best" value="{{fnum $p.Soft.BelowMarket.Best}}" placeholder="-15" style="width:70px"> %</label></td>
+      <td><label class="inline">0 points at <input type="number" step="any" name="soft.below_market.worst" value="{{fnum $p.Soft.BelowMarket.Worst}}" placeholder="15" style="width:70px"> %</label></td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section class="card" id="transit">
+  <h2>Public transport <small>· soft criterion</small></h2>
+  <p class="help">Rewards closeness to U-Bahn, S-Bahn and tram stops (buses don't count). Each line has a value from 0 to 1; a stop within the first distance earns the line's full value, falling to 0 at the second. The best line counts. Distances are straight-line from the listing's location (portal coordinates, or the street address looked up at data.wien.gv.at). Without a location, the lines named in the description are used (“U6 in 3 Gehminuten”; 500 m if no distance is given).</p>
+  <div class="fields">
+    <label>Weight<input type="number" step="any" min="0" name="soft.transit.weight" value="{{fnum $p.Soft.Transit.Weight}}" placeholder="0 = off"></label>
+    <label>Full points within (m)<input type="number" step="any" min="0" name="soft.transit.full_within" value="{{fnum $p.Soft.Transit.FullWithin}}" placeholder="{{fnum0 .DefaultFull}}"></label>
+    <label>0 points from (m)<input type="number" step="any" min="0" name="soft.transit.max_distance" value="{{fnum $p.Soft.Transit.MaxDistance}}" placeholder="{{fnum0 .DefaultMax}}"></label>
+  </div>
+  <div class="fields">
+    {{range .Lines}}<label>{{.Label}}<input type="number" step="0.05" min="0" max="1" name="soft.transit.lines.{{.Key}}" value="{{fnum0 .Value}}"></label>{{end}}
+  </div>
+  <p class="help" style="margin-bottom:0">Single lines (e.g. tram <code>49</code> or <code>S45</code>) can be given their own value in the <a href="/profiles?name={{.Name}}">YAML editor</a> under <code>soft.transit.lines</code>.</p>
+</section>
+
+<section class="card" id="keywords">
+  <h2>Keywords <small>· soft criterion</small></h2>
+  <p class="help">Full points when the title or description mentions any of the words (or when it doesn't, with “avoid”). Leave the words empty to remove a row; save to get more empty rows.</p>
+  <table class="form">
+    <thead><tr><th>label</th><th>words (comma-separated)</th><th>weight</th><th>avoid</th></tr></thead>
+    <tbody>{{range $i, $k := .Keywords}}<tr>
+      <td><input type="text" name="soft.keywords.{{$i}}.label" value="{{$k.Label}}" placeholder="quiet"></td>
+      <td><input type="text" name="soft.keywords.{{$i}}.words" value="{{joinStr $k.Words ", "}}" placeholder="ruhig, Hoflage" class="grow"></td>
+      <td><input type="number" step="any" min="0" name="soft.keywords.{{$i}}.weight" value="{{fnum $k.Weight}}" class="w"></td>
+      <td><input type="checkbox" name="soft.keywords.{{$i}}.avoid" value="1" {{checked $k.Avoid}}></td>
+    </tr>{{end}}</tbody>
+  </table>
+</section>
+
+{{with .Cfg}}
+<section class="card" id="scraping">
+  <h2>Scraping</h2>
+  <div class="checks">
+    <span class="lbl">Portals</span>
+    {{range $.Data.Sources}}<label class="check"><input type="checkbox" name="source.{{.Name}}" value="1" {{checked .Enabled}}> {{.Label}}</label>{{end}}
+  </div>
+  <div class="fields">
+    <label>Search automatically every <small>(e.g. 6h; 0 = off)</small><input type="text" name="scrape.interval" value="{{.Scrape.Interval}}"></label>
+    <label>Min. delay per site<input type="text" name="scrape.min_delay" value="{{.Scrape.MinDelay}}"></label>
+    <label>Reuse fetched pages for<input type="text" name="scrape.cache_ttl" value="{{.Scrape.CacheTTL}}"></label>
+    <label>Max result pages per search<input type="number" min="1" name="scrape.max_pages" value="{{.Scrape.MaxPages}}"></label>
+    <label>Detail pages per source and run<input type="number" min="0" name="scrape.detail_max_per_run" value="{{.Scrape.DetailMaxPerRun}}"></label>
+    <label>Re-fetch details after<input type="text" name="scrape.detail_max_age" value="{{.Scrape.DetailMaxAge}}"></label>
+  </div>
+  <div class="checks">
+    <label class="check"><input type="checkbox" name="scrape.run_on_start" value="1" {{checked .Scrape.RunOnStart}}> search when the server starts</label>
+    <label class="check"><input type="checkbox" name="scrape.geocode" value="1" {{checked .Scrape.Geocode}}> look up street addresses for public-transport scoring (data.wien.gv.at)</label>
+  </div>
+  <fieldset><legend>Districts to scrape <small>(none ticked = the districts of all profiles)</small></legend>
+    <div class="districts">{{$sd := .Scrape.Districts}}{{range $.Data.Districts}}<label class="check"><input type="checkbox" name="scrape.districts" value="{{.Postcode}}" {{checked (hasInt $sd .Postcode)}}> {{.Number}}. {{.Name}}</label>{{end}}</div>
+  </fieldset>
+  <label class="wide">User-Agent<input type="text" name="scrape.user_agent" value="{{.Scrape.UserAgent}}"></label>
+  <p class="help" style="margin-bottom:0">Durations: <code>30m</code>, <code>6h</code>, <code>3s</code>. Min. delay must be ≥ 1s, the interval ≥ 30m. Changes apply to the next search.</p>
+</section>
+
+<section class="card" id="market">
+  <h2>Market comparison</h2>
+  <div class="fields">
+    <label>Window (days)<input type="number" min="1" name="market.window_days" value="{{.Market.WindowDays}}"></label>
+    <label>Min. listings per segment<input type="number" min="1" name="market.min_sample" value="{{.Market.MinSample}}"></label>
+    <label>“At market” within ± %<input type="number" step="any" min="0" name="market.threshold_pct" value="{{fnum0 .Market.ThresholdPct}}"></label>
+    <label class="grow">Reference price table (CSV, optional)<input type="text" name="reference_prices" value="{{.ReferencePrices}}"></label>
+  </div>
+</section>
+
+<section class="card" id="server">
+  <h2>Server <small>· take effect after a restart</small></h2>
+  <div class="fields">
+    <label>Listen address<input type="text" name="listen" value="{{.Listen}}" required></label>
+    <label class="grow">Database file<input type="text" name="db" value="{{.DB}}" required></label>
+    <label class="grow">Page cache directory <small>(empty = off)</small><input type="text" name="cache_dir" value="{{.CacheDir}}"></label>
+  </div>
+</section>
+{{end}}
+
+<div class="savebar"><span class="help">Unsaved changes are lost when you leave the page.</span><span class="spacer"></span><a class="btn ghost" href="/settings">Discard</a> <button type="submit">Save settings</button></div>
+</form>
+{{end}}{{end}}

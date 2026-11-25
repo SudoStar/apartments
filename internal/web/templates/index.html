@@ -42,6 +42,7 @@
         {{if .L.Floor}}<span>{{floor .L.Floor}}</span>{{end}}
         {{if .L.BuildingType}}<span>{{.L.BuildingType}}</span>{{end}}
         {{if .L.Address}}<span>{{.L.Address}}</span>{{end}}
+        {{with transitBrief .L}}<span class="transit" title="Public transport (straight-line distance)">{{.}}</span>{{end}}
       </div>
       <div class="tags">
         {{if .New}}<span class="tag new">NEW</span>{{end}}
@@ -65,7 +66,7 @@
     </div>
   </article>
 {{else}}
-  <div class="empty card">No listings match yet.<br>Run a scrape on the <a href="/admin">Scraper</a> page, or relax the profile's hard filters.</div>
+  <div class="empty card">No listings match yet.<br>Start a search on the <a href="/admin">Search runs</a> page, or relax the profile's hard filters in <a href="/settings">Settings</a>.</div>
 {{end}}
 </div>
 {{end}}{{end}}
