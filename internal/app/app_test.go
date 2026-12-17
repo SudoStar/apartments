@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -182,9 +183,9 @@ func TestEstimate(t *testing.T) {
 	now := time.Now()
 	steps := []Step{
 		// 10 pages done in 30 s → 3 s/request measured for "scrape".
-		{Name: "a · result pages", State: "done", Done: 10, Total: 10, kind: "scrape", prior: time.Second,
+		{Name: "a · result pages", State: "done", Done: 10, Total: 10, lane: "a", kind: "scrape", prior: time.Second,
 			started: now.Add(-40 * time.Second), finished: now.Add(-10 * time.Second)},
-		{Name: "a · detail pages", State: "running", Done: 2, Total: 12, kind: "scrape", prior: time.Second,
+		{Name: "a · detail pages", State: "running", Done: 2, Total: 12, lane: "a", kind: "scrape", prior: time.Second,
 			started: now.Add(-10 * time.Second)},
 		{Name: "geo", State: "pending", Total: 0, Estimated: true, kind: "geo", prior: time.Second},
 	}
@@ -195,6 +196,71 @@ func TestEstimate(t *testing.T) {
 	}
 	if pct < 50 || pct > 60 {
 		t.Errorf("pct = %v", pct)
+	}
+}
+
+func TestEstimateParallel(t *testing.T) {
+	now := time.Now()
+	steps := []Step{
+		// Lane a: 10 requests in 20 s (2 s each), 5 left → 10 s.
+		{Name: "a · result pages", State: "running", Done: 10, Total: 15, lane: "a", kind: "scrape", prior: time.Second,
+			started: now.Add(-20 * time.Second)},
+		{Name: "a · detail pages", State: "pending", lane: "a", kind: "scrape", prior: time.Second},
+		// Lane b, running at the same time: 4 requests in 20 s (5 s each), 6 left → 30 s.
+		{Name: "b · result pages", State: "running", Done: 4, Total: 10, lane: "b", kind: "scrape", prior: time.Second,
+			started: now.Add(-20 * time.Second)},
+		// After both lanes: 10 lookups at 1 s.
+		{Name: "geo", State: "pending", Total: 10, kind: "geo", prior: time.Second},
+	}
+	pct, eta, ok := estimate(steps, now)
+	// Slowest lane (30 s) plus geo (10 s); elapsed is wall-clock time (20 s).
+	if !ok || eta != 40*time.Second {
+		t.Errorf("eta = %v, want 40s", eta)
+	}
+	if want := 100 * 20.0 / 60; pct < want-0.1 || pct > want+0.1 {
+		t.Errorf("pct = %v, want %v", pct, want)
+	}
+}
+
+// meetSource's Search waits until every source sharing its counter has
+// entered Search, so it only succeeds when sources run concurrently.
+type meetSource struct {
+	fakeSource
+	in   *atomic.Int32
+	want int32
+	all  chan struct{}
+}
+
+func (m *meetSource) Search(ctx context.Context, q source.Query, fn source.PageFunc) (source.Stats, error) {
+	if m.in.Add(1) == m.want {
+		close(m.all)
+	}
+	select {
+	case <-m.all:
+	case <-time.After(3 * time.Second):
+		return source.Stats{}, fmt.Errorf("%s: other sources did not run concurrently", m.name)
+	}
+	return m.fakeSource.Search(ctx, q, fn)
+}
+
+func TestSourcesRunInParallel(t *testing.T) {
+	in, all := &atomic.Int32{}, make(chan struct{})
+	var srcs []source.Source
+	for _, name := range []string{"s1", "s2", "s3"} {
+		srcs = append(srcs, &meetSource{fakeSource: fakeSource{name: name,
+			listings: []domain.Listing{lst(name, "a", 1030, 300000, 60)}}, in: in, want: 3, all: all})
+	}
+	a := newTestApp(t, srcs...)
+	if err := a.Scrape(context.Background(), ScrapeOptions{NoGeocode: true}); err != nil {
+		t.Fatal(err)
+	}
+	if ls, _ := a.store.All(context.Background(), true); len(ls) != 3 {
+		t.Errorf("listings = %d, want 3", len(ls))
+	}
+	for _, s := range a.Status().Steps {
+		if s.State != "done" && s.State != "skipped" {
+			t.Errorf("step %q ended %s", s.Name, s.State)
+		}
 	}
 }
 
@@ -292,5 +358,39 @@ func TestProfileFileVsDatabase(t *testing.T) {
 	b := open()
 	if p, _, _ := b.Profile("default"); p.Hard.PriceMax != 600000 {
 		t.Errorf("price_max = %v, want the file's 600000", p.Hard.PriceMax)
+	}
+}
+
+// failSource fails its search.
+type failSource struct{ fakeSource }
+
+func (f *failSource) Search(context.Context, source.Query, source.PageFunc) (source.Stats, error) {
+	return source.Stats{}, fmt.Errorf("%s: search failed", f.name)
+}
+
+// A failed source's detail step must not stay pending, and so count towards
+// the time left, while other sources are still running.
+func TestFailedSourceSkipsDetails(t *testing.T) {
+	a := newTestApp(t, &failSource{fakeSource{name: "bad"}}, &slowSource{fakeSource{name: "slow"}})
+	a.life = context.Background()
+	if err := a.StartScrape(ScrapeOptions{NoGeocode: true}); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		st := a.Status()
+		if st.Running && st.Steps[0].State == "failed" && st.Steps[1].State == "skipped" &&
+			st.Steps[2].State == "running" && st.Steps[3].State == "pending" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Errorf("steps while the other source runs: %+v", st.Steps)
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	a.Cancel()
+	for a.Status().Running && time.Now().Before(deadline.Add(3*time.Second)) {
+		time.Sleep(5 * time.Millisecond)
 	}
 }

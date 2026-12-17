@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
+	"strings"
+	"sync"
 	"time"
 
 	"apartments/internal/config"
@@ -61,8 +64,13 @@ type Step struct {
 	Total     int
 	Estimated bool
 
-	kind     string        // "scrape" or "geo": steps of a kind share a request rate
+	// lane groups the steps of one source: lanes run in parallel, the steps
+	// within a lane one after another. Steps without a lane run after all
+	// lanes have finished.
+	lane     string
+	kind     string        // "scrape" or "geo": steps of a lane and kind share a request rate
 	prior    time.Duration // expected time per request before measuring
+	note     string        // what the step is doing right now
 	started  time.Time
 	finished time.Time
 }
@@ -87,48 +95,75 @@ func (a *App) Status() Status {
 	a.mu.RUnlock()
 	if st.Running {
 		st.Percent, st.ETA, st.HasETA = estimate(st.Steps, time.Now())
+		var notes []string
+		for _, s := range st.Steps {
+			if s.State == "running" && s.note != "" {
+				notes = append(notes, s.note)
+			}
+		}
+		if len(notes) > 0 {
+			st.Progress = strings.Join(notes, "; ")
+		}
 	}
 	return st
 }
 
 // estimate computes overall progress and time left. Each step's remaining
-// requests are multiplied by the measured time per request of its kind
-// (once a few requests are done), else by its prior.
+// requests are multiplied by the measured time per request of its lane and
+// kind (once a few requests are done), else by its prior. Lanes run in
+// parallel, so the slowest lane sets the time left, plus the steps that run
+// after the lanes.
 func estimate(steps []Step, now time.Time) (pct float64, eta time.Duration, ok bool) {
 	type acc struct {
 		elapsed time.Duration
 		n       int
 	}
 	rates := map[string]*acc{}
-	var elapsed time.Duration
+	var first time.Time
 	for _, s := range steps {
 		if s.started.IsZero() {
 			continue
+		}
+		if first.IsZero() || s.started.Before(first) {
+			first = s.started
 		}
 		end := s.finished
 		if end.IsZero() {
 			end = now
 		}
-		d := end.Sub(s.started)
-		elapsed += d
-		r := rates[s.kind]
+		key := s.lane + "/" + s.kind
+		r := rates[key]
 		if r == nil {
 			r = &acc{}
-			rates[s.kind] = r
+			rates[key] = r
 		}
-		r.elapsed += d
+		r.elapsed += end.Sub(s.started)
 		r.n += s.Done
 	}
-	var remaining time.Duration
+	laneLeft := map[string]time.Duration{}
+	var after time.Duration
 	for _, s := range steps {
 		if s.State != "pending" && s.State != "running" {
 			continue
 		}
 		per := s.prior
-		if r := rates[s.kind]; r != nil && r.n >= 3 {
+		if r := rates[s.lane+"/"+s.kind]; r != nil && r.n >= 3 {
 			per = r.elapsed / time.Duration(r.n)
 		}
-		remaining += time.Duration(max(0, s.Total-s.Done)) * per
+		left := time.Duration(max(0, s.Total-s.Done)) * per
+		if s.lane == "" {
+			after += left
+		} else {
+			laneLeft[s.lane] += left
+		}
+	}
+	remaining := after
+	if len(laneLeft) > 0 {
+		remaining += slices.Max(slices.Collect(maps.Values(laneLeft)))
+	}
+	var elapsed time.Duration
+	if !first.IsZero() {
+		elapsed = now.Sub(first)
 	}
 	if elapsed+remaining <= 0 {
 		return 0, 0, false
@@ -149,6 +184,12 @@ func (a *App) step(i int, f func(*Step)) {
 			f(&s.Steps[i])
 		}
 	})
+}
+
+// note sets what step i is doing right now (shown while it runs).
+func (a *App) note(i int, format string, args ...any) {
+	msg := fmt.Sprintf(format, args...)
+	a.step(i, func(s *Step) { s.note = msg })
 }
 
 func (a *App) startStep(i int) {
@@ -247,8 +288,8 @@ func (a *App) beginRun(opts ScrapeOptions) []source.Source {
 		if src.Name() != "derstandard" {
 			pages = min(pages, maxPages)
 		}
-		steps = append(steps, Step{Name: src.Label() + " · result pages", State: "pending", Total: pages, Estimated: true, kind: "scrape", prior: perReq})
-		ds := Step{Name: src.Label() + " · detail pages", State: "pending", Total: min(details, cfg.Scrape.DetailMaxPerRun), Estimated: true, kind: "scrape", prior: perReq}
+		steps = append(steps, Step{Name: src.Label() + " · result pages", State: "pending", Total: pages, Estimated: true, lane: src.Name(), kind: "scrape", prior: perReq})
+		ds := Step{Name: src.Label() + " · detail pages", State: "pending", Total: min(details, cfg.Scrape.DetailMaxPerRun), Estimated: true, lane: src.Name(), kind: "scrape", prior: perReq}
 		if opts.NoDetail {
 			ds.State, ds.Total = "skipped", 0
 		}
@@ -295,16 +336,29 @@ func (a *App) scrapeLocked(parent context.Context, opts ScrapeOptions, srcs []so
 		a.mu.Unlock()
 	}()
 
-	var errs []error
+	// Sources run in parallel: each talks to its own host, and the HTTP
+	// client rate-limits per host, so no site sees more requests than when
+	// they run one after another. One source failing does not stop the others.
+	errs := make([]error, len(srcs))
+	var wg sync.WaitGroup
 	for i, src := range srcs {
-		if err := a.scrapeSource(ctx, src, opts, 2*i); err != nil {
-			a.log.Error("scrape failed", "source", src.Name(), "err", err)
-			errs = append(errs, fmt.Errorf("%s: %w", src.Name(), err))
-		}
-		if ctx.Err() != nil {
-			break
-		}
+		wg.Go(func() {
+			if err := a.scrapeSource(ctx, src, opts, 2*i); err != nil {
+				a.log.Error("scrape failed", "source", src.Name(), "err", err)
+				errs[i] = fmt.Errorf("%s: %w", src.Name(), err)
+				// Steps the source never reached won't run; don't count
+				// them towards the time left while other sources finish.
+				for j := 2 * i; j < 2*i+2; j++ {
+					a.step(j, func(s *Step) {
+						if s.State == "pending" {
+							s.State = "skipped"
+						}
+					})
+				}
+			}
+		})
 	}
+	wg.Wait()
 	geoStep := 2 * len(srcs)
 	if ctx.Err() == nil && !opts.NoGeocode && a.Config().Scrape.Geocode {
 		if err := a.geocodeCandidates(ctx, geoStep); err != nil && ctx.Err() == nil {
@@ -366,7 +420,7 @@ func (a *App) scrapeSource(ctx context.Context, src source.Source, opts ScrapeOp
 			s.Done++
 			s.Total = max(s.Total, s.Done)
 		})
-		a.setStatus(func(s *Status) { s.Progress = fmt.Sprintf("%s: result page %d", src.Label(), page) })
+		a.note(stepBase, "%s: result page %d", src.Label(), page)
 		for i := range ls {
 			l := &ls[i]
 			res, err := a.store.Upsert(ctx, l, time.Now())
@@ -452,7 +506,7 @@ func (a *App) fetchDetails(ctx context.Context, cfg *config.Config, src source.S
 	a.startStep(stepIdx)
 	n := 0
 	for i, l := range ls {
-		a.setStatus(func(s *Status) { s.Progress = fmt.Sprintf("%s: detail page %d of %d", src.Label(), i+1, len(ls)) })
+		a.note(stepIdx, "%s: detail page %d of %d", src.Label(), i+1, len(ls))
 		err := src.Detail(ctx, l)
 		a.step(stepIdx, func(s *Step) { s.Done = i + 1 })
 		if err != nil {
@@ -505,7 +559,7 @@ func (a *App) geocodeCandidates(ctx context.Context, stepIdx int) error {
 	a.startStep(stepIdx)
 	failures, located := 0, 0
 	for i, j := range todo {
-		a.setStatus(func(s *Status) { s.Progress = fmt.Sprintf("address lookup %d of %d", i+1, len(todo)) })
+		a.note(stepIdx, "address lookup %d of %d", i+1, len(todo))
 		key := geocode.CacheKey(j.q, j.l.District)
 		e, cached, err := a.store.Geocode(ctx, key)
 		if err != nil {
